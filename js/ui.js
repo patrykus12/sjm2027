@@ -43,7 +43,7 @@ SJM.UI = (function () {
       'Przydział zmieniasz w kolumnie kadry. Zmiany trafiają do szkicu, a obowiązują dopiero po kliknięciu <b>✔ Potwierdź kadry</b>.',
       '<b>Ocena</b> to obecna siła, <b>gwiazdki</b> to szacowany potencjał (sztab może się mylić). Kliknij nazwisko, żeby otworzyć profil.',
       '<b>Forma</b> zmienia się z tygodnia na tydzień, <b>zmęczenie</b> rośnie od treningu i wyjazdów, a powyżej ok. 55% rośnie ryzyko kontuzji.',
-      '⏳ oznacza seniora, który od sezonów nie skacze regularnie w PŚ/LGP i myśli o końcu kariery. 🆕 to nowy narybek: zgłoś go do jakichś zawodów, bo inaczej zrezygnuje.',
+      '⏳ oznacza seniora, który od sezonów nie skacze regularnie w PŚ/LGP i myśli o końcu kariery. 🆕 to nowy narybek: bez żadnego startu w sezonie zrezygnuje, chyba że jest w kadrze juniorów. Trener juniorów, który prowadzi FIS Cup, sam daje nowym debiut.',
     ]],
     nominations: ['Nominacje (zgłoszenia)', [
       'Co tydzień z zawodami wybierasz, kto startuje w każdym cyklu: PŚ, PK, FIS Cup, a latem LGP i LPK.',
@@ -75,6 +75,7 @@ SJM.UI = (function () {
       'Twoje skocznie i obiekty treningowe. Skocznie klubowe 🏠 utrzymują kluby, więc nic nie kosztują.',
       '<b>Homologacja FIS</b> (klasy A–D) decyduje, jakie zawody i treningi mogą się odbyć na skoczni. Bez niej skocznia nie liczy się do treningu.',
       'Budowa i modernizacja skoczni, igelit (trening latem), oświetlenie oraz obiekty: centrum przygotowania, tunel, centrum medyczne, szkolenie młodzieży, laboratorium sprzętu.',
+      'Skocznie związku tracą po sezonie 3–5% stanu. Weekend w kalendarzu FIS wymaga po sezonie odpowiedniego stanu (PŚ 70%, PK 60%, FIS Cup 50%), inaczej przepada. Modernizacja przywraca 100%, a im mniejsze zużycie, tym jest tańsza.',
       'Możesz składać <b>kandydatury</b> na organizację zawodów (do 3 na cykl). Gospodarz ma więcej miejsc startowych i przychody.',
       'Małe skocznie zwiększają nabór dzieci do klubów.',
     ]],
@@ -336,7 +337,7 @@ SJM.UI = (function () {
         ${SJM.ATTRS.map((a) => sortTh('squad', a.key, `<span title="${a.name}">${a.short}</span>`, 'c')).join('')}
         ${sortTh('squad', 'form', 'Forma', 'c')}${sortTh('squad', 'fat', 'Zmęcz.')}<th>Status</th>${sortTh('squad', 'wc', 'PŚ', 'num')}</tr>
         ${list.map((j) => `<tr>
-          <td>${jl(j)} ${j.lowYears >= 1 && W.age(j) >= 22 ? `<span class="small warn" title="${j.lowYears} ${j.lowYears === 1 ? "sezon" : "sezony"} z rzędu bez regularnych startów w PŚ i LGP (mniej niż 1/3 startów). Senior, który skacze głównie w PK/FIS Cup, coraz częściej kończy karierę – licznik zeruje dopiero sezon, w którym co najmniej 1/3 jego startów to PŚ lub LGP.">⏳${j.lowYears}</span> ` : ""}${j.newcomer === s.season ? '<span class="small" title="Nowy w klubie (nabór w maju). Jeśli do końca sezonu nie wystąpi w żadnych zawodach poza mistrzostwami kraju, zrezygnuje.">🆕</span> ' : ''}${SJM.T.badges(j, true)}</td><td class="c">${W.age(j)}</td>
+          <td>${jl(j)} ${j.lowYears >= 1 && W.age(j) >= 22 ? `<span class="small warn" title="${j.lowYears} ${j.lowYears === 1 ? "sezon" : "sezony"} z rzędu bez regularnych startów w PŚ i LGP (mniej niż 1/3 startów). Senior, który skacze głównie w PK/FIS Cup, coraz częściej kończy karierę – licznik zeruje dopiero sezon, w którym co najmniej 1/3 jego startów to PŚ lub LGP.">⏳${j.lowYears}</span> ` : ""}${j.newcomer === s.season ? `<span class="small" title="Nowy w klubie (nabór w maju). Jeśli do końca sezonu nie wystąpi w żadnych zawodach poza mistrzostwami kraju, zrezygnuje – chyba że jest w kadrze juniorów. Trener juniorów, który prowadzi FIS Cup, sam daje nowym debiut.${M.isDebutant(j) ? ' Jeszcze bez startu.' : ' Ma już start w tym sezonie – zostaje.'}">🆕</span> ` : ''}${SJM.T.badges(j, true)}</td><td class="c">${W.age(j)}</td>
           <td><select data-change="group" data-id="${j.id}" ${draft[j.id] ? `class="changed" title="Zmiana czeka na zatwierdzenie (obecnie: ${GROUP_NAMES[j.group || 'R']})"` : ''}>${['A', 'B', 'J', 'R'].map((g) => `<option value="${g}" ${M.draftGroupOf(j) === g ? 'selected' : ''}>${GROUP_NAMES[g]}</option>`).join('')}</select>${draft[j.id] ? ' <span class="small warn">✎</span>' : ''}</td>
           <td class="c">${ovr(W.overall(j))}</td><td>${stars(M.potEstimate(j))}</td>
           ${SJM.ATTRS.map((a) => `<td class="c">${attr(j.attrs[a.key])}</td>`).join('')}
@@ -734,18 +735,20 @@ SJM.UI = (function () {
     const hillRows = hills.map((h) => {
       const busy = M.hillProjectBusy(h.id);
       const t = SJM.HILL_TYPES[h.type];
-      const modCost = Math.round(t.cost * 0.22 * (1 - h.condition / 200));
+      const modCost = M.modernCost(h);
+      // weekendy w kalendarzu FIS, które ta skocznia straci po sezonie przy pełnym zużyciu
+      const hostRisk = h.building ? [] : M.hostingAtRisk(h.id);
       const hc = M.homolClass(h), best = h.building ? null : M.homolBest(h);
       const own = h.homol && h.homol.until >= s.season ? h.homol : null;
       const expiring = own && own.until === s.season;
-      const homolCell = h.building ? '<span class="muted">–</span>' : hc ? `<b title="${esc(M.HOMOL[hc].use)}">${hc}</b> <span class="small ${expiring ? 'warn' : 'muted'}">${own ? (expiring ? 'wygasa po sezonie' : 'do ' + own.until + '/' + String(own.until + 1).slice(2)) : 'klub'}</span>${own && h.condition - 5 < M.HOMOL[hc].cond ? ` <span class="warn" title="Stan bliski minimum klasy ${hc} (${M.HOMOL[hc].cond}%) – po sezonie inspekcja może obniżyć klasę">⚠</span>` : ""}` : '<span class="warn small">brak</span>';
+      const homolCell = h.building ? '<span class="muted">–</span>' : hc ? `<b title="${esc(M.HOMOL[hc].use)}">${hc}</b> <span class="small ${expiring ? 'warn' : 'muted'}">${own ? (expiring ? 'wygasa po sezonie' : 'do ' + own.until + '/' + String(own.until + 1).slice(2)) : 'klub'}</span>${own && h.condition - M.HILL_WEAR[1] < M.HOMOL[hc].cond ? ` <span class="warn" title="Stan bliski minimum klasy ${hc} (${M.HOMOL[hc].cond}%) – po sezonie inspekcja może obniżyć klasę">⚠</span>` : ""}` : '<span class="warn small">brak</span>';
       const homolCls = best && (M.HOMOL_ORDER.indexOf(best) < (hc ? M.HOMOL_ORDER.indexOf(hc) : 99) || expiring) ? best : null;
       return `<tr><td><b>${esc(h.name)}</b><div class="small muted">${esc(h.city)}${h.club ? ' · 🏠 klubowa' : ''}</div></td><td>${typeName[h.type]}</td><td class="num">K-${h.K} / HS${h.HS}</td><td>${homolCell}</td>
-        <td>${h.building ? '<span class="warn">w budowie</span>' : `${bar(h.condition)}<span class="small muted">${Math.round(h.condition)}%</span>`}</td>
+        <td>${h.building ? '<span class="warn">w budowie</span>' : `${bar(h.condition)}<span class="small muted">${Math.round(h.condition)}%</span>${hostRisk.length ? ` <span class="warn" title="Po sezonie stan spadnie o ${M.HILL_WEAR[0]}–${M.HILL_WEAR[1]}%. Za słaby stan oznacza utratę weekendu: ${esc(hostRisk.map((x) => `${x.label} (wymagane ${x.cond}%)`).join(', '))}. Modernizacja przed końcem sezonu temu zapobiega.">⚠ weekend</span>` : ''}`}</td>
         <td class="c">${h.igelit ? '✔' : '–'}</td><td class="c">${h.lights ? '✔' : '–'}</td><td class="num small">${h.club ? '<span class="muted" title="Utrzymują klub i gmina">klub</span>' : U.money(t.upkeep * M.costScale())}</td>
         <td>${h.building || busy ? '<span class="small muted">prace w toku</span>' : `
           ${homolCls ? `<button class="btn small ${hc ? '' : 'primary'}" data-act="homol" data-id="${h.id}" data-cls="${homolCls}" title="${esc(M.HOMOL[homolCls].use)} · ważna 5 sezonów">Homologacja ${homolCls} (${U.money(M.homolCost(homolCls))})</button>` : ''}
-          <button class="btn small" data-act="modern" data-id="${h.id}" title="Przywraca stan 100%">Modernizuj (${U.money(modCost)})</button>
+          ${h.condition < 99 ? `<button class="btn small" data-act="modern" data-id="${h.id}" title="Przywraca stan 100%. Koszt rośnie ze zużyciem – wcześniejszy remont jest tańszy.">Modernizuj (${U.money(modCost)})</button>` : ''}
           ${!h.igelit && h.type !== 'flying' ? `<button class="btn small" data-act="igelit" data-id="${h.id}">Igelit (${U.money(Math.round(t.cost * 0.18))})</button>` : ''}
           ${!h.lights ? `<button class="btn small" data-act="lights" data-id="${h.id}">Oświetlenie (${U.money(Math.round(t.cost * 0.05))})</button>` : ''}
           ${h.club ? "" : `<button class="btn small danger" data-act="demolish" data-id="${h.id}">Zamknij</button>`}`}</td></tr>`;
@@ -764,13 +767,14 @@ SJM.UI = (function () {
     const bids = Object.entries(M.HOST_REQ).map(([lv, r]) => {
       // weekendy cykli: nasze obiekty w kalendarzu + do 3 kandydatur
       if (SJM.CAL.CYCLES[lv]) {
-        const mineIn = SJM.CAL.myVenues(lv).map(hillTag);
+        const atRisk = new Set(M.hostingAtRisk().filter((x) => x.level === lv).map((x) => x.hill.id));
+        const mineIn = SJM.CAL.myVenues(lv).map((id) => hillTag(id) + (atRisk.has(id) ? ' ⚠' : ''));
         const list = (p.cycleBids || {})[lv] || [];
         const eligibleC = p.hills.filter((h) => !M.canHost(lv, h) && !list.includes(h.id) && !SJM.CAL.inCircuit(lv, h.id));
         const bidsHtml = list.map((id) => `<span class="chip">${esc(hillTag(id))} <a data-act="unbid" data-level="${lv}" data-hill="${id}" title="Wycofaj (opłata nie wraca)">✕</a></span>`).join('');
         const add = list.length >= M.MAX_CYCLE_BIDS ? '' : eligibleC.length ? `<select id="bid-${lv}">${eligibleC.map((h) => `<option value="${h.id}">${esc(h.name)} (${esc(h.city)})</option>`).join('')}</select> <button class="btn small" data-act="bid" data-level="${lv}">Zgłoś (${U.money(r.fee)})</button>` : '<span class="muted small">brak kolejnej skoczni spełniającej wymogi</span>';
         return `<tr><td><b>${r.label}</b><div class="small muted">min. K-${r.minK}, stan ≥ ${r.cond}%${r.lights ? ', oświetlenie' : ''}${r.igelit ? ', igelit' : ''} · 2. i 3. kandydatura ma mniejszą wagę (×0,7 / ×0,5)${lv === 'WC' ? ` · weekendy lotów w kalendarzu: ${SJM.CAL.flyingWeekends()} (min. ${SJM.CAL.FLY_MIN}, maks. ${SJM.CAL.FLY_MAX})` : ''}</div></td>
-          <td>${mineIn.length ? `<span class="pos">W kalendarzu: ${esc(mineIn.join(', '))}</span>` : '<span class="muted">brak naszych weekendów</span>'}</td>
+          <td>${mineIn.length ? `<span class="pos">W kalendarzu: ${esc(mineIn.join(', '))}</span>${atRisk.size ? `<div class="small warn">⚠ po sezonie stan spadnie o ${M.HILL_WEAR[0]}–${M.HILL_WEAR[1]}% – poniżej ${r.cond}% skocznia straci weekend (modernizacja przed końcem sezonu temu zapobiega)</div>` : ''}` : '<span class="muted">brak naszych weekendów</span>'}</td>
           <td>${bidsHtml}${bidsHtml && add ? '<br>' : ''}${add}<div class="small muted">${list.length}/${M.MAX_CYCLE_BIDS} kandydatur</div></td></tr>`;
       }
       const eligible = p.hills.filter((h) => !M.canHost(lv, h));

@@ -475,7 +475,7 @@ SJM.EV = (function () {
       title: () => 'Samorząd chce współfinansować modernizację',
       text: (c) => `Władze miasta ${hill(c.hid).city} oferują pokrycie połowy kosztów modernizacji skoczni ${hill(c.hid).name}.`,
       choices: [
-        { t: 'Przyjąć i rozpocząć modernizację', hint: 'połowa kosztów', fx: (c) => { const h = hill(c.hid); const full = Math.round(SJM.HILL_TYPES[h.type].cost * 0.22 * (1 - h.condition / 200)); money(Math.round(full / 2), 'Dofinansowanie samorządu'); const err = M.modernize(h.id); return err ? 'Nie udało się rozpocząć: ' + err : 'Modernizacja ruszyła!'; } },
+        { t: 'Przyjąć i rozpocząć modernizację', hint: 'połowa kosztów', fx: (c) => { const h = hill(c.hid); const half = Math.round(M.modernCost(h) / 2); money(half, 'Dofinansowanie samorządu'); const err = M.modernize(h.id); if (err) money(-half, 'Zwrot dofinansowania samorządu'); return err ? 'Nie udało się rozpocząć: ' + err : 'Modernizacja ruszyła!'; } },
         { t: 'Odłożyć na później', hint: 'brak efektu', fx: () => 'Oferta przepadła.' },
       ],
     },

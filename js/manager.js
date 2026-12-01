@@ -907,6 +907,10 @@ SJM.M = (function () {
   // w deficycie trenerzy delegowanych cykli wysyłają mniejsze ekipy (koszty wyjazdów)
   const COACH_SAVING = { COC: 5, SCOC: 4, FIS: 4 };
   function coachLimit(lv, q) { return st().player.budget < 0 && COACH_SAVING[lv] ? Math.min(q, COACH_SAVING[lv]) : q; }
+  // nowy z majowego naboru bez startu w tym sezonie: trener juniorów daje mu debiut w FIS Cup
+  // (inaczej po sezonie zrezygnowałby – kraje AI nie tracą w ten sposób narybku)
+  const DEBUT_BONUS = 30;
+  function isDebutant(j) { return j.newcomer === st().season && !(j.season && j.season.cupStarts > 0); }
   function coachPick(lv, week, used) {
     const s = st();
     const q = coachLimit(lv, quotaFor(lv, s.nation, week));
@@ -919,7 +923,8 @@ SJM.M = (function () {
     const score = (j) => {
       const g = pref.indexOf(j.group || 'R');
       return W.overall(j) + j.form * 0.5 - Math.max(0, j.fatigue - 60) * 0.1 + (g === 0 ? 3 : g === 1 ? 1 : 0)
-        + (lv === 'FIS' ? (21 - W.age(j)) * 0.4 : 0) + U.gauss(0, (100 - cq) / 14);
+        + (lv === 'FIS' ? (21 - W.age(j)) * 0.4 : 0) + U.gauss(0, (100 - cq) / 14)
+        + (lv === 'FIS' && isDebutant(j) ? DEBUT_BONUS : 0);
     };
     return fitWjc(lv, s.nation, week, cands.map((j) => [j, score(j)]).sort((a, b) => b[1] - a[1]).map(([j]) => j.id), q);
   }
@@ -1758,12 +1763,24 @@ SJM.M = (function () {
     return null;
   }
   function hillProjectBusy(id) { return st().player.projects.some((pr) => pr.target === id); }
+  // zużycie skoczni związku po sezonie (punkty stanu); obiekty klubowe utrzymują kluby i gminy
+  const HILL_WEAR = [3, 5];
+  // modernizacja przywraca 100%: koszt rośnie ze zużyciem (wcześniejszy remont jest tańszy, ale nigdy droższy niż dawny
+  // ryczałt 22% × (1 − stan/200) ceny budowy), a robocizna i część materiałów to koszty lokalne – w biedniejszych
+  // federacjach taniej (jak pensje krajowców)
+  function modernCost(h) {
+    const c = U.clamp(h.condition, 0, 100);
+    const share = Math.min(0.22 * (1 - c / 200), 0.0055 * (100 - c));
+    return Math.round(SJM.HILL_TYPES[h.type].cost * share * Math.min(1, Math.sqrt(costScale())) / 1000) * 1000;
+  }
   function modernize(id) {
     const p = st().player;
     const h = p.hills.find((x) => x.id === id);
     if (!h || hillProjectBusy(id)) return 'Na tej skoczni trwają już prace.';
+    if (h.building) return 'Skocznia jest jeszcze w budowie.';
+    if (h.condition >= 99) return 'Skocznia jest w pełni sprawna.';
     const t = SJM.HILL_TYPES[h.type];
-    const cost = Math.round(t.cost * 0.22 * (1 - h.condition / 200));
+    const cost = modernCost(h);
     const err = spend(cost, 'Modernizacja ' + h.name); if (err) return err;
     h.modernizing = true;
     p.projects.push({ id: U.uid('p'), kind: 'modern', target: id, weeksLeft: Math.ceil(t.weeks / 3), total: Math.ceil(t.weeks / 3), label: h.name, cost });
@@ -1812,7 +1829,7 @@ SJM.M = (function () {
   }
 
   const HOST_REQ = {
-    WC:  { minK: 100, cond: 75, lights: true, fee: 60000, chance: 0.45, label: 'Weekend Pucharu Świata' },
+    WC:  { minK: 100, cond: 70, lights: true, fee: 60000, chance: 0.45, label: 'Weekend Pucharu Świata' }, // stan jak homologacja klasy A
     SGP: { minK: 100, cond: 70, lights: false, igelit: true, fee: 35000, chance: 0.5, label: 'Letnie Grand Prix' },
     COC: { minK: 85, cond: 60, lights: false, fee: 15000, chance: 0.8, label: 'Puchar Kontynentalny' },
     SCOC: { minK: 85, cond: 55, lights: false, igelit: true, fee: 10000, chance: 0.8, label: 'Letni Puchar Kontynentalny' },
@@ -1894,10 +1911,10 @@ SJM.M = (function () {
     const r = HOST_REQ[level];
     if (h.building) return 'w budowie';
     const need = LEVEL_CLASS[level];
-    if (need && homolRank(homolClass(h)) > homolRank(need)) {
-      const dims = h.K >= r.minK && !(r.maxK && h.K > r.maxK) && !(h.K >= 170 && level !== 'WC' && level !== 'SFWC');
-      if (dims) return `brak homologacji klasy ${need}${homolClass(h) ? ` (obecnie klasa ${homolClass(h)})` : ''}`;
-    }
+    const dims = h.K >= r.minK && !(r.maxK && h.K > r.maxK) && !(h.K >= 170 && level !== 'WC' && level !== 'SFWC');
+    // słaby stan to zwykle przyczyna utraty klasy po inspekcji – podajemy go jako pierwszy
+    if (dims && h.condition < r.cond) return `stan techniczny poniżej ${r.cond}%`;
+    if (need && homolRank(homolClass(h)) > homolRank(need) && dims) return `brak homologacji klasy ${need}${homolClass(h) ? ` (obecnie klasa ${homolClass(h)})` : ''}`;
     if (h.K < r.minK) return level === 'SFWC' ? 'potrzebny mamut (K-170+)' : `za mała skocznia (min. K-${r.minK})`;
     if (r.maxK && h.K > r.maxK) return `tylko skocznia normalna (K-${r.minK}–${r.maxK})`;
     if (h.K >= 170 && level !== 'WC' && level !== 'SFWC') return 'mamut nie nadaje się do tych zawodów';
@@ -1906,6 +1923,21 @@ SJM.M = (function () {
     if (r.lights && !h.lights) return 'brak oświetlenia';
     if (r.igelit && !h.igelit) return 'brak igelitu';
     return null;
+  }
+  // nasze weekendy w kalendarzu FIS zagrożone po sezonie: stan po pełnym zużyciu spadnie poniżej wymogu cyklu
+  // (FIS sprawdza stan po sezonie, już po zużyciu); skocznie w trakcie prac pomijamy – remont przywróci 100%
+  function hostingAtRisk(hillId) {
+    const p = st().player, out = [];
+    for (const [lv, label] of Object.entries(SJM.CAL.CYCLES)) {
+      for (const id of new Set(SJM.CAL.myVenues(lv))) {
+        if (hillId && id !== hillId) continue;
+        const h = p.hills.find((x) => x.id === id);
+        if (!h || h.building || hillProjectBusy(id)) continue;
+        const cond = HOST_REQ[lv].cond;
+        if (h.condition - HILL_WEAR[1] < cond) out.push({ level: lv, label, hill: h, cond });
+      }
+    }
+    return out;
   }
   function bid(level, hillId) {
     const p = st().player;
@@ -2456,7 +2488,14 @@ SJM.M = (function () {
     if (rank && last.length) rank = Math.round(U.sum(last) / last.length);
     if (!rank) {
       const byStrength = SJM.NATIONS.slice().sort((a, b) => b.strength - a.strength).map((n) => n.code);
-      const order = s.realDB ? SJM.REAL_NC_ORDER.concat(byStrength.filter((c) => !SJM.REAL_NC_ORDER.includes(c))) : byStrength;
+      let order = byStrength;
+      if (s.realDB) {
+        // prawdziwa kolejność PN 2025/26; Rosja (w grze niezawieszona) stoi przed pierwszym słabszym od niej krajem tej listy
+        order = SJM.REAL_NC_ORDER.slice();
+        const str = (c) => (W.nationData(c) || { strength: 0 }).strength;
+        if (s.nations.RUS && !order.includes('RUS')) { const at = order.findIndex((c) => str(c) < str('RUS')); order.splice(at < 0 ? order.length : at, 0, 'RUS'); }
+        order.push(...byStrength.filter((c) => !order.includes(c)));
+      }
       rank = order.indexOf(s.nation) + 1;
     }
     const target = Math.max(1, rank + (rank > 6 ? 1 : 0));
@@ -2486,9 +2525,13 @@ SJM.M = (function () {
     // przypomnienie: certyfikaty wygasające po tym sezonie i obiekty zagrożone inspekcją
     {
       const exp = s.player.hills.filter((h) => h.homol && h.homol.until === s.season && !h.building && !h.club);
-      const risk = s.player.hills.filter((h) => h.homol && h.homol.until > s.season && !h.building && !h.club && h.condition - 5 < HOMOL[h.homol.cls].cond);
-      if (exp.length || risk.length) news('Homologacje skoczni', (exp.length ? `Po tym sezonie wygasa homologacja: ${exp.map((h) => `${h.name} (klasa ${h.homol.cls})`).join(', ')}. ` : '')
-        + (risk.length ? `Po sezonie inspekcja może obniżyć klasę (słaby stan techniczny): ${risk.map((h) => `${h.name} – ${Math.round(h.condition)}%, min. ${HOMOL[h.homol.cls].cond}%`).join(', ')}. ` : '') + 'Szczegóły w Infrastrukturze.', 'infra');
+      const risk = s.player.hills.filter((h) => h.homol && h.homol.until > s.season && !h.building && !h.club && h.condition - HILL_WEAR[1] < HOMOL[h.homol.cls].cond);
+      // weekendy w kalendarzu FIS: po sezonie skocznia straci stan (zużycie) – za słaby stan oznacza utratę weekendu
+      const hostRisk = hostingAtRisk();
+      if (exp.length || risk.length || hostRisk.length) news('Homologacje skoczni', (exp.length ? `Po tym sezonie wygasa homologacja: ${exp.map((h) => `${h.name} (klasa ${h.homol.cls})`).join(', ')}. ` : '')
+        + (risk.length ? `Po sezonie inspekcja może obniżyć klasę (słaby stan techniczny): ${risk.map((h) => `${h.name} – ${Math.round(h.condition)}%, min. ${HOMOL[h.homol.cls].cond}%`).join(', ')}. ` : '')
+        + (hostRisk.length ? `Po sezonie stan skoczni spadnie o ${HILL_WEAR[0]}–${HILL_WEAR[1]}%, a FIS odbierze weekend, jeśli będzie za słaby: ${hostRisk.map((x) => `${x.label} – ${x.hill.name} (stan ${Math.round(x.hill.condition)}%, wymagane ${x.cond}%)`).join(', ')}. Modernizacja przed końcem sezonu temu zapobiega. ` : '')
+        + 'Szczegóły w Infrastrukturze.', 'infra');
     }
     s.ncPrev = { ...((s.standings && s.standings.nc) || {}) }; // kolejność startu drużyn przed pierwszymi punktami PN
     s.standings ={ wc: {}, nc: {}, tcs: {}, tcsN: {}, raw: {}, rawN: {}, coc: {}, fis: {}, flying: {}, sgp: {}, scoc: {}, snc: {} };
@@ -2614,8 +2657,9 @@ SJM.M = (function () {
     computePeriodQuotas(0);
     summary.quota = { ...s.nations[s.nation].quota };
 
-    // starzenie się skoczni i inspekcja FIS (przed decyzjami o gospodarzach)
-    for (const h of p.hills) if (!h.building) h.condition = h.club ? U.clamp(h.condition + U.randInt(-4, 4), 45, 92) : Math.max(0, h.condition - U.randInt(3, 7) - (h.igelit ? 1 : 0));
+    // starzenie się skoczni i inspekcja FIS (przed decyzjami o gospodarzach): skocznie związku tracą 3–5% stanu na sezon
+    // (arena PŚ wymaga remontu mniej więcej co 6–8 lat), obiekty klubowe utrzymują kluby
+    for (const h of p.hills) if (!h.building) h.condition = h.club ? U.clamp(h.condition + U.randInt(-4, 4), 45, 92) : Math.max(0, h.condition - U.randInt(HILL_WEAR[0], HILL_WEAR[1]));
     homolReview(summary.lines);
 
     // kandydatury na organizację zawodów
@@ -2666,10 +2710,10 @@ SJM.M = (function () {
       news('Odchodzi jako mistrz!', `${W.fullName(champ)} (${W.nationData(champ.nation).name}) niespodziewanie ogłosił koniec kariery, zaledwie kilka tygodni po zdobyciu Kryształowej Kuli. „Osiągnąłem wszystko, o czym marzyłem. Chcę odejść na szczycie.”${mineC ? '<br><br>To ogromna strata dla naszej kadry.' : ''}`, mineC ? 'jumper' : 'world');
     }
     // nowi z majowego naboru, którzy przez cały pierwszy sezon nie wystąpili w żadnych zawodach poza mistrzostwami kraju, rezygnują
-    // (poza kontuzjowanymi) – kluby nie zapełniają się zawodnikami bez szans na starty
+    // (poza kontuzjowanymi i kadrą juniorów) – kluby nie zapełniają się zawodnikami bez szans na starty
     const quitNew = new Set(), cutMine = new Set();
     for (const j of myJumpers()) {
-      if (j.newcomer === s.season - 1 && !(j.endCupStarts > 0) && j.injury <= 4 && !toRetire.has(j.id)) { toRetire.add(j.id); quitNew.add(j.id); }
+      if (j.newcomer === s.season - 1 && !(j.endCupStarts > 0) && j.group !== 'J' && j.injury <= 4 && !toRetire.has(j.id)) { toRetire.add(j.id); quitNew.add(j.id); }
     }
     // kraje AI: limit liczebności kadr
     for (const n of SJM.NATIONS) {
@@ -2926,7 +2970,7 @@ SJM.M = (function () {
   return {
     turn, migrate, news, myJumpers, jumpersOf, costScale, initStartingPoints, computePeriodQuotas, periodBonusPreview, quotaWhy, hasNationalGroup, hostBonusIn, nationalGroupChoice, setNationalGroup, OLY, olyStart, olyYearOf, olyCutoff, olympicAllocation, rollingPts, hasSummer, currentPeriod, licenseFor, ineligibleReason, pointsOf, HOST_BONUS, QUOTA_RULES, titleHolders, DELEGABLE, isDelegated, setDelegated, jumperStatus, setStatus, deadline, confirmNominations, unconfirmNominations, assistantFill, needsNominations, ledger, modVal, addMod, tickMods, mods, isJunior, available, currentWeek, quotaFor, weekLevels, eligible,
     lastWeekendNote, autoGroups, setGroup, groupCount, GROUP_LIMITS, groupDraft, draftGroupOf, draftCount, draftGroup, draftOverLimit, confirmGroups, discardGroups, ensureNominations, nominationLevelOf, setNomination,
-    playWeek, annualCosts, annualIncome, buildHill, hillSites, nextHillCity, randomHillCity, modernize, addIgelit, addLights, demolish, upgradeFacility,
+    playWeek, annualCosts, annualIncome, buildHill, hillSites, nextHillCity, randomHillCity, modernize, modernCost, HILL_WEAR, hostingAtRisk, isDebutant, addIgelit, addLights, demolish, upgradeFacility,
     payrollRoom, payrollCap, payrollFrozen, coachLimit, coachMoves, promoteCoach, isCoach, teamChangeInfo, setTeamChange, wjcReserve, joinNation, HOST_REQ, HOMOL, HOMOL_ORDER, LEVEL_CLASS, homolClass, homolMeets, homolBest, homolCost, homologate, canHost, bid, unbid, MAX_CYCLE_BIDS, hire, fire, renewOffer, finishRenewals, staffBid, skipRound, passRole, finishWindow, ROLE_ORDER, staffAsk, staffProspect, interimStaff, rivalsFor, freeFor, vacancies, prestige, expectationText, startSeason, endSeason, ncOrder, rankOf, potEstimate,
     hillAccess, JUNIOR_MAX_AGE, hillProjectBusy, hostNationOf, teamFor, CUP_KEY,
   };
