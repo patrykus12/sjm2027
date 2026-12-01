@@ -1833,13 +1833,21 @@ SJM.M = (function () {
     news('Skocznia zamknięta', `Obiekt ${h.name} (${h.city}) został wyłączony z użytku.`, 'infra');
     return null;
   }
+  // koszt rozbudowy obiektu z poziomu lvl; szkolenie dzieci i młodzieży to koszty lokalne (trenerzy, kluby, obozy),
+  // więc w mniejszych federacjach jest tańsze – jak jego utrzymanie (Finlandia, poziom 3 → 4: ok. 1 mln € zamiast 2,2 mln €)
+  const LOCAL_FACILITIES = ['academy'];
+  function facilityCost(key, lvl) {
+    const c = SJM.FACILITIES[key].cost[lvl];
+    if (c === undefined) return null;
+    return LOCAL_FACILITIES.includes(key) ? Math.round(c * Math.min(1, costScale()) / 1000) * 1000 : c;
+  }
   function upgradeFacility(key) {
     const p = st().player;
     const f = SJM.FACILITIES[key];
     const lvl = p.facilities[key] || 0;
     if (lvl >= f.cost.length) return 'Maksymalny poziom.';
     if (p.projects.some((pr) => pr.kind === 'facility' && pr.target === key)) return 'Rozbudowa już trwa.';
-    const cost = f.cost[lvl];
+    const cost = facilityCost(key, lvl);
     const err = spend(cost, f.name + ' – poziom ' + (lvl + 1)); if (err) return err;
     const weeks = 10 + lvl * 6;
     p.projects.push({ id: U.uid('p'), kind: 'facility', target: key, weeksLeft: weeks, total: weeks, label: f.name, cost });
@@ -2980,8 +2988,10 @@ SJM.M = (function () {
     }
     return mine;
   }
-  // średni potencjał naboru wg siły kraju (słabszy wpływ siły niż dawniej – talenty nie skupiają się w kilku krajach)
-  const YOUTH_POT = (strength) => 53 + strength * 0.28;
+  // średni potencjał naboru wg siły kraju (słaby wpływ siły – talenty nie skupiają się z czasem w kilku krajach):
+  // czołówka jak dawniej (Austria ok. 79), średniacy i słabsi wyżej (Finlandia 72,8 zamiast 70,9, Francja 70,4 zamiast 67,6);
+  // przy 53 + 0,28 × siła szóstka potrajała w 10 sezonów pulę juniorów na poziom PŚ, a świat odjeżdżał średniakom
+  const YOUTH_POT = (strength) => 60 + strength * 0.2;
   const GIFTED = { maxStrength: 80, chance: 0.08, pot: 88, sd: 4 };
 
   // szacowanie potencjału (zależne od koordynatora szkolenia)
@@ -2997,7 +3007,7 @@ SJM.M = (function () {
   return {
     turn, migrate, news, myJumpers, jumpersOf, costScale, initStartingPoints, computePeriodQuotas, periodBonusPreview, quotaWhy, hasNationalGroup, hostBonusIn, nationalGroupChoice, setNationalGroup, OLY, olyStart, olyYearOf, olyCutoff, olympicAllocation, rollingPts, hasSummer, currentPeriod, licenseFor, ineligibleReason, pointsOf, HOST_BONUS, QUOTA_RULES, titleHolders, DELEGABLE, isDelegated, setDelegated, jumperStatus, setStatus, deadline, confirmNominations, unconfirmNominations, assistantFill, needsNominations, ledger, modVal, addMod, tickMods, mods, isJunior, available, currentWeek, quotaFor, weekLevels, eligible,
     lastWeekendNote, autoGroups, setGroup, groupCount, GROUP_LIMITS, groupDraft, draftGroupOf, draftCount, draftGroup, draftOverLimit, confirmGroups, discardGroups, ensureNominations, nominationLevelOf, setNomination,
-    playWeek, annualCosts, annualIncome, popBase, SQUAD_STIPEND, buildHill, hillSites, nextHillCity, randomHillCity, modernize, modernCost, HILL_WEAR, hostingAtRisk, isDebutant, addIgelit, addLights, demolish, upgradeFacility,
+    playWeek, annualCosts, annualIncome, popBase, SQUAD_STIPEND, buildHill, hillSites, nextHillCity, randomHillCity, modernize, modernCost, HILL_WEAR, hostingAtRisk, isDebutant, addIgelit, addLights, demolish, upgradeFacility, facilityCost,
     payrollRoom, payrollCap, payrollFrozen, coachLimit, coachMoves, promoteCoach, isCoach, teamChangeInfo, setTeamChange, wjcReserve, joinNation, HOST_REQ, HOMOL, HOMOL_ORDER, LEVEL_CLASS, homolClass, homolMeets, homolBest, homolCost, homologate, canHost, bid, unbid, MAX_CYCLE_BIDS, hire, fire, renewOffer, finishRenewals, staffBid, skipRound, passRole, finishWindow, ROLE_ORDER, staffAsk, staffProspect, interimStaff, rivalsFor, freeFor, vacancies, prestige, expectationText, startSeason, endSeason, ncOrder, rankOf, potEstimate,
     hillAccess, JUNIOR_MAX_AGE, hillProjectBusy, hostNationOf, teamFor, CUP_KEY,
   };

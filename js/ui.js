@@ -761,7 +761,7 @@ SJM.UI = (function () {
       return `<div class="card"><h2>${f.name}</h2><div class="small muted mb">${f.desc}</div>
         <div class="dots mb">${Array.from({ length: max }, (_, i) => `<i class="${i < lvl ? 'on' : busy && i === lvl ? 'pending' : ''}"></i>`).join('')} <span class="small">poziom ${lvl}/${max}</span></div>
         <div class="small muted">Utrzymanie: ${U.money(lvl * f.upkeep * M.costScale())} / rok</div>
-        ${lvl >= max ? '<div class="pos small mt">Maksymalny poziom</div>' : busy ? '<div class="warn small mt">Rozbudowa w toku</div>' : `<button class="btn small primary mt" data-act="facility" data-key="${k}">Rozbuduj (${U.money(f.cost[lvl])})</button>`}</div>`;
+        ${lvl >= max ? '<div class="pos small mt">Maksymalny poziom</div>' : busy ? '<div class="warn small mt">Rozbudowa w toku</div>' : `<button class="btn small primary mt" data-act="facility" data-key="${k}">Rozbuduj (${U.money(M.facilityCost(k, lvl))})</button>`}</div>`;
     }).join('');
     // miasto z punktem K skoczni (w mieście może być kilka skoczni – widać, która gości zawody)
     const hillTag = (id) => { const h = W.getHill(id); return h ? `${h.city} (K-${h.K})` : '?'; };
