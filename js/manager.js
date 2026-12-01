@@ -1649,15 +1649,33 @@ SJM.M = (function () {
     const cs = costScale(); // koszty lokalne tańsze w biedniejszych federacjach
     for (const [k, lvl] of Object.entries(p.facilities)) facilities += Math.round(lvl * SJM.FACILITIES[k].upkeep * cs);
     const hills = Math.round(U.sum(p.hills, (h) => h.club ? 0 : SJM.HILL_TYPES[h.type].upkeep * (h.lights ? 1.1 : 1)) * cs);
-    const per = { A: 140000, B: 70000, J: 45000 };
-    const squad = Math.round(U.sum(myJumpers(), (j) => per[j.group] || 0) * cs);
+    const squad = Math.round(U.sum(myJumpers(), (j) => SQUAD_STIPEND[j.group] || 0) * cs);
     return { salaries, facilities, hills, squad, total: salaries + facilities + hills + squad };
   }
+  // roczne stypendium kadrowicza (przed skalowaniem kosztami lokalnymi); kadra B i juniorzy tańsi, żeby pełne kadry
+  // nie przekraczały możliwości średnich federacji (Finlandia: 26 miejsc ok. 0,77 mln € zamiast 0,96 mln €)
+  const SQUAD_STIPEND = { A: 140000, B: 45000, J: 25000 };
   function costScale() { return U.clamp(W.nationData(st().nation).budget / 4, 0.08, 1.3); }
   function annualIncome() {
     const p = st().player;
     const sponsors = Math.round(p.grant * 0.35 * Math.pow(p.popularity / 70, 1.2) * Math.max(0, 1 + modVal("sponsor")));
     return { grant: p.grant, sponsors, total: p.grant + sponsors };
+  }
+
+  // popularność skoków w kraju: w ciągu roku wraca do poziomu bazowego, który zaczyna się od tradycji kraju
+  // i przesuwa się po sezonie – część wywalczonej popularności zostaje na stałe, a wynik w PN ponad cel zarządu ją buduje
+  const POP_LOCK = 0.3, POP_DRIFT = 0.1, POP_RANGE = [-15, 25];
+  function popBase() { const p = st().player; return p.popBase !== undefined ? p.popBase : W.nationData(st().nation).pop; }
+  function seasonPopularity(target, rank) {
+    const p = st().player, home = W.nationData(st().nation).pop;
+    const from = popBase();
+    const kept = (p.popularity - from) * POP_LOCK; // 30% tego, co sezon dał ponad poziom bazowy (lub odebrał)
+    const diff = target - rank;
+    const result = diff > 0 ? Math.min(5, diff) : Math.max(-3, diff * 0.5); // +1 za miejsce ponad cel, −0,5 poniżej
+    let base = from + kept + result;
+    base += (home - base) * POP_DRIFT; // bez sukcesów wolny powrót do tradycji kraju
+    p.popBase = Math.round(U.clamp(base, Math.max(5, home + POP_RANGE[0]), Math.min(95, home + POP_RANGE[1])) * 10) / 10;
+    return { from, to: p.popBase, kept, result };
   }
 
   function weeklyFinance(week, weeks = 1) {
@@ -1679,7 +1697,7 @@ SJM.M = (function () {
         if (lv === 'WC') p.popularity = Math.min(100, p.popularity + 0.8);
       }
     }
-    p.popularity += (W.nationData(s.nation).pop - p.popularity) * Math.min(1, 0.02 * weeks);
+    p.popularity += (popBase() - p.popularity) * Math.min(1, 0.02 * weeks);
     // poważny deficyt (ponad 15% rocznych przychodów): ostrzeżenie zarządu co ok. 8 tygodni; ocena deficytu – raz, po sezonie
     if (p.budget < -0.15 * annualIncome().total && weeks === 1 && Math.random() < 0.125) {
       news('Alarm finansowy', 'Federacja ma poważny deficyt. Zarząd oczekuje cięć kosztów (mniejsze kadry, mniej osób w sztabie, zamknięcie obiektów, mniejsze ekipy na zawody) – po sezonie oceni stan finansów.', 'board');
@@ -2653,6 +2671,15 @@ SJM.M = (function () {
     p.grant = Math.max(p.grant, Math.round(W.nationData(s.nation).budget * 1e6 * GRANT_FLOOR / 1000) * 1000);
     summary.grantChange = grantChange;
 
+    // popularność: nowy poziom bazowy (do niego popularność wraca w ciągu roku)
+    {
+      const pb = seasonPopularity(exp.nc, myRank);
+      summary.popBase = pb;
+      const f1 = (x) => U.fmt1(x), sg = (x) => (x > 0 ? '+' : '') + U.fmt1(x);
+      const why = [Math.abs(pb.kept) >= 0.05 && `${pb.kept > 0 ? 'wyniki i wydarzenia sezonu' : 'słabszy sezon'} ${sg(pb.kept)}`, pb.result && `miejsce w PN ${pb.result > 0 ? 'ponad' : 'poniżej'} celu ${sg(pb.result)}`].filter(Boolean);
+      if (Math.abs(pb.to - pb.from) >= 0.1) summary.lines.push(`📣 Popularność skoków w kraju (poziom bazowy, do którego wraca w ciągu roku): ${f1(pb.from)} → ${f1(pb.to)}${why.length ? ` (${why.join(', ')})` : ''}.`);
+    }
+
     // kwoty startowe
     computePeriodQuotas(0);
     summary.quota = { ...s.nations[s.nation].quota };
@@ -2970,7 +2997,7 @@ SJM.M = (function () {
   return {
     turn, migrate, news, myJumpers, jumpersOf, costScale, initStartingPoints, computePeriodQuotas, periodBonusPreview, quotaWhy, hasNationalGroup, hostBonusIn, nationalGroupChoice, setNationalGroup, OLY, olyStart, olyYearOf, olyCutoff, olympicAllocation, rollingPts, hasSummer, currentPeriod, licenseFor, ineligibleReason, pointsOf, HOST_BONUS, QUOTA_RULES, titleHolders, DELEGABLE, isDelegated, setDelegated, jumperStatus, setStatus, deadline, confirmNominations, unconfirmNominations, assistantFill, needsNominations, ledger, modVal, addMod, tickMods, mods, isJunior, available, currentWeek, quotaFor, weekLevels, eligible,
     lastWeekendNote, autoGroups, setGroup, groupCount, GROUP_LIMITS, groupDraft, draftGroupOf, draftCount, draftGroup, draftOverLimit, confirmGroups, discardGroups, ensureNominations, nominationLevelOf, setNomination,
-    playWeek, annualCosts, annualIncome, buildHill, hillSites, nextHillCity, randomHillCity, modernize, modernCost, HILL_WEAR, hostingAtRisk, isDebutant, addIgelit, addLights, demolish, upgradeFacility,
+    playWeek, annualCosts, annualIncome, popBase, SQUAD_STIPEND, buildHill, hillSites, nextHillCity, randomHillCity, modernize, modernCost, HILL_WEAR, hostingAtRisk, isDebutant, addIgelit, addLights, demolish, upgradeFacility,
     payrollRoom, payrollCap, payrollFrozen, coachLimit, coachMoves, promoteCoach, isCoach, teamChangeInfo, setTeamChange, wjcReserve, joinNation, HOST_REQ, HOMOL, HOMOL_ORDER, LEVEL_CLASS, homolClass, homolMeets, homolBest, homolCost, homologate, canHost, bid, unbid, MAX_CYCLE_BIDS, hire, fire, renewOffer, finishRenewals, staffBid, skipRound, passRole, finishWindow, ROLE_ORDER, staffAsk, staffProspect, interimStaff, rivalsFor, freeFor, vacancies, prestige, expectationText, startSeason, endSeason, ncOrder, rankOf, potEstimate,
     hillAccess, JUNIOR_MAX_AGE, hillProjectBusy, hostNationOf, teamFor, CUP_KEY,
   };

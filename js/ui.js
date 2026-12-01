@@ -81,6 +81,7 @@ SJM.UI = (function () {
     ]],
     finance: ['Finanse', [
       'Przychody: dotacja państwa (zależy od oceny zarządu), sponsorzy (zależą od popularności) i premie za wyniki.',
+      'Popularność budujesz wynikami: medale, podia, organizacja PŚ i miejsce w Pucharze Narodów ponad cel zarządu trwale podnoszą jej poziom, a z nim wpływy od sponsorów.',
       'Koszty: pensje sztabu, stypendia kadr, utrzymanie obiektów i wyjazdy na zawody. Im więcej zawodników wysyłasz, tym drożej.',
       'Deficyt obniża ocenę zarządu po sezonie, a przy dużym deficycie zarząd ostrzega w trakcie sezonu.',
     ]],
@@ -816,7 +817,7 @@ SJM.UI = (function () {
     return `<h1>Finanse</h1>
       <div class="grid g3 mb">
         <div class="card"><h3>Stan konta</h3><div class="big ${p.budget < 0 ? 'neg' : ''}">${U.money(p.budget)}</div></div>
-        <div class="card"><h3>Przychody roczne (prognoza)</h3><div class="kv small"><span class="k">Dotacja</span><span>${U.money(inc.grant)}</span><span class="k">Sponsorzy (popularność ${Math.round(p.popularity)})</span><span>${U.money(inc.sponsors)}</span><span class="k"><b>Razem</b></span><b class="pos">${U.money(inc.total)}</b></div></div>
+        <div class="card"><h3>Przychody roczne (prognoza)</h3><div class="kv small"><span class="k">Dotacja</span><span>${U.money(inc.grant)}</span><span class="k">Sponsorzy (popularność ${Math.round(p.popularity)}, poziom bazowy ${Math.round(M.popBase())})</span><span>${U.money(inc.sponsors)}</span><span class="k"><b>Razem</b></span><b class="pos">${U.money(inc.total)}</b></div></div>
         <div class="card"><h3>Koszty stałe roczne</h3><div class="kv small"><span class="k">Sztab</span><span>${U.money(cost.salaries)}</span><span class="k">Ośrodki</span><span>${U.money(cost.facilities)}</span><span class="k">Skocznie</span><span>${U.money(cost.hills)}</span><span class="k">Stypendia</span><span>${U.money(cost.squad)}</span><span class="k"><b>Razem</b></span><b class="neg">${U.money(cost.total)}</b></div></div>
       </div>
       <div class="grid g3">
@@ -824,7 +825,7 @@ SJM.UI = (function () {
         <div class="card tight"><h3>Wydatki w sezonie</h3><table>${tbl(p.seasonFinance.expense)}</table></div>
         <div class="card tight"><h3>Ostatnie operacje</h3><div class="tbl-wrap" style="max-height:420px"><table>${s.ledger.slice(0, 50).map((l) => `<tr><td class="small">${l.date ? U.shortDate(l.date) : ''}</td><td class="small">${esc(l.label)}</td><td class="num ${l.amount < 0 ? 'neg' : 'pos'}">${U.money(l.amount)}</td></tr>`).join('') || '<tr><td class="muted">–</td></tr>'}</table></div></div>
       </div>
-      <p class="small muted">Popularność rośnie dzięki zwycięstwom, medalom i organizacji zawodów – a wraz z nią wpływy od sponsorów. Dotacja na kolejny rok zależy od oceny zarządu.</p>`;
+      <p class="small muted">Popularność rośnie dzięki zwycięstwom, medalom i organizacji zawodów, a wraz z nią wpływy od sponsorów, nabór dzieci i szanse na weekendy w kalendarzu FIS. W ciągu roku wraca do poziomu bazowego (teraz ${Math.round(M.popBase())}; tradycja kraju: ${W.nationData(s.nation).pop}). Po sezonie 30% tego, co sezon dał ponad ten poziom, zostaje na stałe, a miejsce w Pucharze Narodów ponad cel zarządu podnosi go o 1 za każde miejsce (maks. +5; poniżej celu −0,5 za miejsce). Bez sukcesów poziom powoli wraca do tradycji kraju. Dotacja na kolejny rok zależy od oceny zarządu. Stypendia rocznie: kadra A ${U.money(M.SQUAD_STIPEND.A * M.costScale())}, B ${U.money(M.SQUAD_STIPEND.B * M.costScale())}, juniorzy ${U.money(M.SQUAD_STIPEND.J * M.costScale())} na zawodnika.</p>`;
   };
 
   // ---------- Kalendarz ----------
