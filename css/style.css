@@ -177,6 +177,7 @@ td.c, th.c { text-align: center; }
 .live .board { max-height: 470px; overflow-y: auto; }
 .qmark { display: inline-block; font-size: 11px; font-weight: 900; line-height: 1; padding: 2px 4px; border-radius: 3px; background: var(--pos); color: #fff; vertical-align: 2px; margin-left: 4px; }
 .bib { display: inline-block; min-width: 22px; text-align: center; font-size: 11px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 3px; background: #f2f2f2; color: #111; border: 1px solid #999; vertical-align: 2px; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.bib.u23 { background: #e8f8ec; border-color: #1f9d4c; box-shadow: inset 0 -3px 0 #1f9d4c; }
 .live .board tr.flash td { animation: flash 1.2s; }
 @keyframes flash { from { background: rgba(43,212,164,.35); } to { background: transparent; } }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; }

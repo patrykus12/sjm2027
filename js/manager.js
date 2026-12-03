@@ -2606,6 +2606,16 @@ SJM.M = (function () {
     const i = arr.findIndex(([k]) => k === key);
     return i < 0 ? null : i + 1;
   }
+  // klasyfikacja U23 PŚ (FIS od 2026/27): urodzeni w roku (koniec sezonu − 23) lub później – w 2026/27 rocznik 2004+;
+  // punkty PŚ ze wszystkich konkursów indywidualnych (także lotów); lider w zielonym plastronie, top 3 z medalami w Planicy
+  const U23_AGE = 23;
+  const u23MinBorn = (season = st().season) => season + 1 - U23_AGE;
+  function u23Eligible(j, season) { return !!j && j.born >= u23MinBorn(season); }
+  function u23Standings() {
+    const s = st(), out = {};
+    for (const [id, p] of Object.entries(s.standings.wc || {})) if (p > 0 && u23Eligible(s.jumpers[id])) out[id] = p;
+    return out;
+  }
   function topList(obj, n, filter) {
     let arr = Object.entries(obj).sort((a, b) => b[1] - a[1]);
     if (filter) arr = arr.filter(filter);
@@ -2649,9 +2659,13 @@ SJM.M = (function () {
       sgp: topList(s.standings.sgp, 3).map(([id, pts]) => snapshotJumper(id, pts)),
       scoc: topList(s.standings.scoc, 3).map(([id, pts]) => snapshotJumper(id, pts)),
       flying: topList(s.standings.flying, 3).map(([id, pts]) => snapshotJumper(id, pts)),
+      u23: topList(u23Standings(), 3).map(([id, pts]) => snapshotJumper(id, pts)),
       medals: s.seasonMedals.slice(),
     };
     if (hist.wc[0]) { const j = s.jumpers[hist.wc[0].id]; if (j) j.career.globes++; }
+    // klasyfikacja U23: medale dla najlepszej trójki (dekoracja w Planicy)
+    hist.u23.forEach((x, i) => { const j = s.jumpers[x.id]; if (j) { j.career.u23 = j.career.u23 || { g: 0, s: 0, b: 0 }; j.career.u23['gsb'[i]]++; } });
+    if (hist.u23.length) summary.lines.push(`🟩 Klasyfikacja U23 PŚ (rocznik ${u23MinBorn()} i młodsi): ` + hist.u23.map((x, i) => `${i + 1}. ${W.flag(x.nat)} ${x.nat === s.nation ? `<b>${U.esc(x.name)}</b>` : U.esc(x.name)} (${x.pts} pkt)`).join(', '));
     // Złoty Orzeł przyznawany po finale TCS (tcsFinal); tu tylko awaryjnie, gdyby finału nie rozegrano zwykłą drogą
     if (hist.tcs[0] && s.tcsAwarded !== s.season) { const j = s.jumpers[hist.tcs[0].id]; if (j) j.career.tcs = (j.career.tcs || 0) + 1; }
 
@@ -3074,6 +3088,6 @@ SJM.M = (function () {
     lastWeekendNote, autoGroups, setGroup, groupCount, GROUP_LIMITS, groupDraft, draftGroupOf, draftCount, draftGroup, draftOverLimit, confirmGroups, discardGroups, ensureNominations, nominationLevelOf, setNomination,
     playWeek, annualCosts, annualIncome, popBase, SQUAD_STIPEND, buildHill, hillSites, nextHillCity, randomHillCity, modernize, modernCost, HILL_WEAR, hostingAtRisk, isDebutant, addIgelit, addLights, demolish, upgradeFacility, facilityCost,
     payrollRoom, payrollCap, payrollFrozen, coachLimit, coachMoves, promoteCoach, isCoach, teamChangeInfo, setTeamChange, wjcReserve, joinNation, HOST_REQ, HOMOL, HOMOL_ORDER, LEVEL_CLASS, homolClass, homolMeets, homolBest, homolCost, homologate, canHost, bid, unbid, MAX_CYCLE_BIDS, hire, fire, renewOffer, finishRenewals, staffBid, skipRound, passRole, finishWindow, ROLE_ORDER, staffAsk, staffProspect, interimStaff, rivalsFor, freeFor, vacancies, prestige, expectationText, startSeason, endSeason, ncOrder, rankOf, potEstimate,
-    hillAccess, JUNIOR_MAX_AGE, hillProjectBusy, hostNationOf, teamFor, CUP_KEY,
+    hillAccess, JUNIOR_MAX_AGE, u23Standings, u23Eligible, u23MinBorn, U23_AGE, hillProjectBusy, hostNationOf, teamFor, CUP_KEY,
   };
 })();

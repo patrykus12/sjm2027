@@ -92,6 +92,9 @@ SJM.LIVE = (function () {
     L.nc = ncBase(ev);
     L.cls = clsBase(ev);
     L.bibs = bibsOf(res, ev);
+    // lider U23 przed konkursem – skacze w plastronie z zielonym polem
+    const u23 = L.cls.find((c) => c.u23), u23Top = u23 && Object.entries(u23.pts).sort((a, b) => b[1] - a[1])[0];
+    L.u23Lead = u23Top ? u23Top[0] : null;
     const tabs = [['main', 'Konkurs']].concat(L.cls.map((c, k) => ['cls' + k, c.name]), L.tour ? [['tour', 'Klasyfikacja ' + L.tour.name]] : [], L.nc ? [['nc', L.nc.name]] : []);
     const left = L.queue.length;
     SJM.UI.openModal(`<button class="close" data-act="close">×</button>
@@ -290,6 +293,11 @@ SJM.LIVE = (function () {
     };
     const out = [{ name: ev.level === 'FIS' ? 'FIS Cup (lato + zima)' : CLS_NAMES[ev.level], pts: sum(before.filter((x) => x.e.level === ev.level)) }];
     if (ev.level === 'WC' && isFly(ev)) out.push({ name: 'PŚ w lotach', pts: sum(before.filter((x) => x.e.level === 'WC' && isFly(x.e))) });
+    // klasyfikacja U23 (punkty PŚ zawodników z odpowiedniego rocznika)
+    if (ev.level === 'WC') {
+      const ok = (id) => SJM.M.u23Eligible(s.jumpers[id]);
+      out.push({ name: 'U23', u23: true, filter: ok, pts: Object.fromEntries(Object.entries(out[0].pts).filter(([id]) => ok(id))) });
+    }
     // klasyfikacja okresu kwotowego: PK + Letni PK (lato = okres 0) albo FIS Cup
     const cup = { COC: 'COC', SCOC: 'COC', FIS: 'FIS' }[ev.level];
     if (cup) {
@@ -314,7 +322,7 @@ SJM.LIVE = (function () {
     if (!tbl || !C) return;
     const { today, live } = liveCupPts();
     const tot = { ...C.pts };
-    for (const [id, p] of Object.entries(today)) tot[id] = (tot[id] || 0) + p;
+    for (const [id, p] of Object.entries(today)) if (!C.filter || C.filter(id)) tot[id] = (tot[id] || 0) + p;
     const before = Object.entries(C.pts).sort((a, b) => b[1] - a[1]), prevRank = {};
     before.forEach(([id], i) => (prevRank[id] = i + 1));
     const rows = Object.entries(tot).sort((a, b) => b[1] - a[1]);
@@ -602,7 +610,8 @@ SJM.LIVE = (function () {
   function bibTag(fr) {
     if (fr.team || !L.bibs) return '';
     const n = (fr.round === 0 ? L.bibs.q : L.bibs.c)[fr.jump.id];
-    return n ? `<span class="bib" title="Numer startowy">${n}</span>` : '';
+    const u23 = L.u23Lead === fr.jump.id;
+    return n ? `<span class="bib${u23 ? ' u23' : ''}" title="Numer startowy${u23 ? ' · lider klasyfikacji U23' : ''}">${n}${u23 ? ' U23' : ''}</span>` : '';
   }
   // limit awansu w bieżącej rundzie (konkurs indywidualny): kwalifikacje → 1. seria, 1. seria → 2. seria
   function cutOf(round) {
