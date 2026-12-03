@@ -1116,6 +1116,7 @@ SJM.M = (function () {
           if (isWcFinale(ev, week)) ({ field: entrants, cut } = finaleField(entrants));
           // kolejność startu jak w FIS: najpierw grupa krajowa (zawodnicy gospodarza bez punktów cyklu),
           // potem pozostali bez punktów w losowej kolejności, dalej odwrotnie do klasyfikacji generalnej
+          // (w PŚ to kolejność kwalifikacji – 1. seria idzie odwrotnie do ich wyników, zob. SIM.individual)
           const cup = CUP_KEY[ev.level];
           const host = hostNationOf(ev.hill);
           // loty w PŚ: odwrotnie do klasyfikacji PŚ w lotach (pierwszy konkurs lotów w sezonie – wg klasyfikacji PŚ)

@@ -189,6 +189,8 @@ SJM.SIM = (function () {
     const ctx1 = roundCtx(field, hill, equip, wind);
     let order1 = startOrder(field);
     let pairs = null;
+    // PŚ (od sezonu 2026/27): kolejność 1. serii odwrotna do wyników kwalifikacji – 50. z kwalifikacji skacze pierwszy, zwycięzca ostatni
+    if (!ko && event.level === 'WC' && qualOrder && qualOrder.length) order1 = qualOrder.slice().reverse().map((id) => byIdAll[id]);
     if (ko && qualOrder && qualOrder.length >= 2) {
       const n = qualOrder.length, half = Math.floor(n / 2);
       pairs = [];
