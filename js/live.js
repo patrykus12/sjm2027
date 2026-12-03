@@ -90,7 +90,8 @@ SJM.LIVE = (function () {
     L.tab = 'main';
     L.tour = tourBase(ev);
     L.nc = ncBase(ev);
-    const tabs = [['main', 'Konkurs']].concat(L.tour ? [['tour', 'Klasyfikacja ' + L.tour.name]] : [], L.nc ? [['nc', L.nc.name]] : []);
+    L.cls = clsBase(ev);
+    const tabs = [['main', 'Konkurs']].concat(L.cls.map((c, k) => ['cls' + k, c.name]), L.tour ? [['tour', 'Klasyfikacja ' + L.tour.name]] : [], L.nc ? [['nc', L.nc.name]] : []);
     const left = L.queue.length;
     SJM.UI.openModal(`<button class="close" data-act="close">×</button>
       <div class="row between mb"><div><h2 style="margin:0">${L.live ? '<span class="pill onair">● NA ŻYWO</span> ' : ''}${U.esc(SJM.CAL.eventTitle(ev))}</h2><div class="muted small">${U.esc(hill.name)}, ${U.esc(hill.city)} · K-${hill.K} · HS${hill.HS}${left ? ` · jeszcze ${left} ${left === 1 ? 'konkurs' : 'konkursy'} w kolejce` : ''}</div></div>
@@ -269,9 +270,70 @@ SJM.LIVE = (function () {
       return `<tr class="${n === s.nation ? 'mine' : ''}"><td class="num">${i + 1}.</td><td>${W.flag(n)} ${U.esc(W.nationData(n).name)}${add}</td><td class="num"><b>${p}</b></td><td class="num small muted">${i ? '−' + (lead - p) : ''}</td></tr>`;
     }).join('');
   }
+  // ---------- Klasyfikacje zawodników, na które wpływa konkurs indywidualny (na żywo) ----------
+  // generalna cyklu, PŚ w lotach, klasyfikacja okresu PK / FIS Cup (top 3 → premia do kwoty);
+  // baza z wyników wcześniejszych konkursów sezonu (działa też przy powtórkach)
+  const CLS_NAMES = { WC: 'Puchar Świata', SGP: 'Letnie Grand Prix', COC: 'Puchar Kontynentalny', SCOC: 'Letni PK', FIS: 'FIS Cup' };
+  function clsBase(ev) {
+    if (!ev || L.res.type !== 'ind' || !SJM.M.CUP_KEY[ev.level]) return [];
+    const s = SJM.state;
+    const all = s.calendar.weeks.flatMap((w) => w.events.map((e) => ({ e, period: w.period || 0 })));
+    const idx = all.findIndex((x) => x.e.id === ev.id);
+    if (idx < 0) return [];
+    const before = all.slice(0, idx).filter((x) => x.e.format === 'ind');
+    const isFly = (e) => W.getHill(e.hill).K >= 170;
+    const sum = (list) => {
+      const pts = {};
+      list.forEach(({ e }) => { const r = s.results[e.id]; if (r && r.ranking) r.ranking.forEach((x) => { if (x.rank && x.rank <= 30) pts[x.id] = (pts[x.id] || 0) + SJM.WC_POINTS[x.rank - 1]; }); });
+      return pts;
+    };
+    const out = [{ name: ev.level === 'FIS' ? 'FIS Cup (lato + zima)' : CLS_NAMES[ev.level], pts: sum(before.filter((x) => x.e.level === ev.level)) }];
+    if (ev.level === 'WC' && isFly(ev)) out.push({ name: 'PŚ w lotach', pts: sum(before.filter((x) => x.e.level === 'WC' && isFly(x.e))) });
+    // klasyfikacja okresu kwotowego: PK + Letni PK (lato = okres 0) albo FIS Cup
+    const cup = { COC: 'COC', SCOC: 'COC', FIS: 'FIS' }[ev.level];
+    if (cup) {
+      const me = all[idx].period;
+      const pName = me === 0 ? (cup === 'COC' ? 'Letni PK – lato' : 'FIS Cup – lato') : (cup === 'COC' ? 'PK' : 'FIS Cup') + ' – okres ' + me;
+      out.push({ name: pName, period: true, pts: sum(before.filter((x) => x.period === me && ({ COC: 'COC', SCOC: 'COC', FIS: 'FIS' }[x.e.level]) === cup)) });
+    }
+    return out;
+  }
+  // punkty PŚ za bieżący konkurs: po konkursie wg wyników, w trakcie wg aktualnej tablicy (od 1. serii)
+  function liveCupPts() {
+    const today = {};
+    if (L.finished) { (L.res.ranking || []).forEach((x) => { if (x.rank && x.rank <= 30) today[x.id] = SJM.WC_POINTS[x.rank - 1]; }); return { today, live: true }; }
+    const nDone = L.n || 0;
+    if (!(nDone > 0 && L.frames[nDone - 1].round >= 1)) return { today, live: false };
+    Object.entries(L.scores).sort((a, b) => b[1] - a[1]).slice(0, 30).forEach(([id], i) => (today[id] = SJM.WC_POINTS[i]));
+    return { today, live: true };
+  }
+  function renderCls(k) {
+    const s = SJM.state, C = L.cls[k];
+    const tbl = document.getElementById('lv-board'), t = document.getElementById('lv-board-title');
+    if (!tbl || !C) return;
+    const { today, live } = liveCupPts();
+    const tot = { ...C.pts };
+    for (const [id, p] of Object.entries(today)) tot[id] = (tot[id] || 0) + p;
+    const before = Object.entries(C.pts).sort((a, b) => b[1] - a[1]), prevRank = {};
+    before.forEach(([id], i) => (prevRank[id] = i + 1));
+    const rows = Object.entries(tot).sort((a, b) => b[1] - a[1]);
+    if (t) t.textContent = `${C.name} ${L.finished ? 'po konkursie' : live ? 'na żywo' : 'przed konkursem'}${C.period ? ' · top 3 = premia do kwoty' : ''}`;
+    if (!rows.length) { tbl.innerHTML = `<tr><td class="muted small">Brak punktów – klasyfikacja ruszy po pierwszej serii.</td></tr>`; return; }
+    const lead = rows[0][1];
+    // nasi zawodnicy spoza top 40 dopisani na końcu
+    const shown = rows.map((r, i) => [r, i]).filter(([[id], i]) => i < 40 || (s.jumpers[id] && s.jumpers[id].nation === s.nation));
+    tbl.innerHTML = shown.map(([[id, p], i]) => {
+      const jp = s.jumpers[id];
+      const add = live && today[id] ? `<span class="small muted"> +${today[id]}</span>` : '';
+      const pr = prevRank[id], mv = live && pr && pr !== i + 1 ? ` <span class="small ${pr > i + 1 ? 'pos' : 'neg'}" title="Miejsce przed konkursem: ${pr}.">${pr > i + 1 ? '▲' : '▼'}${Math.abs(pr - i - 1)}</span>` : '';
+      return `<tr class="${jp && jp.nation === s.nation ? 'mine' : ''} ${id === L.lastId && L.playing ? 'flash' : ''}"${C.period && i < 3 ? ' style="font-weight:600"' : ''}><td class="num">${i + 1}.</td><td>${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}${add}${mv}</td><td class="num"><b>${p}</b></td><td class="num small muted">${i ? '−' + (lead - p) : ''}</td></tr>`;
+    }).join('');
+  }
+
   // tablica wg zakładki: klasyfikacja turnieju, Puchar Narodów albo konkurs (lista startowa / wyniki / wyniki końcowe)
   function renderMain() {
     if (!L) return;
+    if (/^cls\d$/.test(L.tab)) return renderCls(+L.tab.slice(3));
     if (L.tab === 'tour' && L.tour) return renderTour();
     if (L.tab === 'nc' && L.nc) return renderNC();
     if (L.finished) return finalTable();
@@ -563,6 +625,7 @@ SJM.LIVE = (function () {
 
   function renderBoard() {
     if (!L) return;
+    if (/^cls\d$/.test(L.tab)) return renderCls(+L.tab.slice(3));
     if (L.tab === 'tour' && L.tour) return renderTour();
     if (L.tab === 'nc' && L.nc) return renderNC();
     const s = SJM.state;
