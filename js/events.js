@@ -1156,6 +1156,200 @@ SJM.EV = (function () {
         { t: 'Odmówić', hint: 'brak efektu', fx: () => 'Skocznie zostają do naszej dyspozycji.' },
       ],
     },
+
+    // ===================== NOWE WYDARZENIA (z szansami) =====================
+    {
+      id: 'foreign_coach_consult', cat: 'sztab', w: 3, phase: 'any', cd: 50,
+      when: () => (staff('coachA') ? { nat: strongerNation() } : null),
+      title: () => 'Słynny trener oferuje konsultacje',
+      text: (c) => `Były wieloletni trener kadry (${natName(c.nat)}) proponuje 10-tygodniowe konsultacje dla naszego sztabu. ${sName(staff('coachA'))} nie jest zachwycony, że ktoś będzie mu „zaglądał przez ramię".`,
+      choices: [
+        { t: 'Zatrudnić konsultanta na 10 tygodni', cost: () => 50000, pay: 'Konsultacje zagranicznego trenera', odds: () => [B(0.5), S('coachA', 0.3)], ok: { hint: 'trening +6% (10 tyg.)', fx: () => { mod('train', 0.06, 10, 'Konsultacje zagranicznego trenera'); return 'Trenerzy świetnie się dogadali – plan treningowy zyskał nowe bodźce.'; } }, fail: { hint: 'konflikt w sztabie: trening −2% (6 tyg.)', fx: () => { mod('train', -0.02, 6, 'Konflikt z konsultantem'); return 'Trener główny i konsultant nie znaleźli wspólnego języka.'; } } },
+        { t: 'Zaprosić tylko na jednodniowe seminarium', cost: () => 8000, pay: 'Seminarium trenerskie', odds: () => [B(0.5)], ok: { hint: 'trening +2% (6 tyg.)', fx: () => { mod('train', 0.02, 6, 'Seminarium trenerskie'); return 'Kilka cennych wskazówek trafiło do planu treningowego.'; } }, fail: { hint: 'bez efektu', fx: () => 'Seminarium było ciekawe, ale niewiele z niego wynikło.' } },
+        { t: 'Podziękować', hint: 'brak efektu', fx: () => 'Sztab pracuje po swojemu.' },
+      ],
+    },
+    {
+      id: 'homesick', cat: 'zawodnicy', w: 4, phase: 'season', cd: 25,
+      when: () => { const j = pick(healthy(my().filter((x) => age(x) <= 20 && (x.group === 'A' || x.group === 'B')))); return j ? { jid: j.id } : null; },
+      title: (c) => `${nm(J(c.jid))} tęskni za domem`,
+      text: (c) => `${nm(J(c.jid))} (${age(J(c.jid))} l.) od tygodni jest w rozjazdach. Trenerzy widzą, że chłopak jest przygaszony i coraz gorzej śpi.`,
+      choices: [
+        { t: 'Odesłać go na tydzień do domu', hint: 'opuści tydzień, morale +10', fx: (c) => { const j = J(c.jid); suspend(j, 1); morale(j, 10); return ''; }, odds: () => [B(0.6)], ok: { hint: 'forma +1', fx: (c) => { form(J(c.jid), 1); return 'Wrócił naładowany energią.'; } }, fail: { hint: 'forma −1', fx: (c) => { form(J(c.jid), -1); return 'Tydzień w domu wybił go z rytmu startowego.'; } } },
+        { t: 'Zaprosić rodzinę na najbliższe zawody', cost: () => 6000, pay: 'Przyjazd rodziny zawodnika', odds: (c) => [B(0.6), MOR(J(c.jid))], ok: { hint: 'morale +12', fx: (c) => { morale(J(c.jid), 12); return 'Obecność rodziny na trybunach zdziałała cuda.'; } }, fail: { hint: 'morale +3 – raczej go rozprasza', fx: (c) => { morale(J(c.jid), 3); return 'Zamiast skupić się na skokach, myślał o rodzinie na trybunach.'; } } },
+        { t: 'Poprosić doświadczonego kolegę o opiekę', odds: (c) => [B(0.4), IF(group('A').some((x) => age(x) >= 30 && x.id !== c.jid), 'Weteran w kadrze A', 0.15), S('psych', 0.2)], ok: { hint: 'morale +8, psychika +0,5', fx: (c) => { morale(J(c.jid), 8); attr(J(c.jid), 'mental', 0.5); return 'Starszy kolega wziął go pod skrzydła.'; } }, fail: { hint: 'morale −4', fx: (c) => { morale(J(c.jid), -4); return 'Nie zaiskrzyło – junior czuje się jeszcze bardziej samotny.'; } } },
+      ],
+    },
+    {
+      id: 'binding_trick', cat: 'sprzęt', w: 4, phase: 'season', cd: 40,
+      when: () => (staff('tech') ? { nat: strongerNation() } : null),
+      title: () => 'Tajemnica wiązań rywali',
+      text: (c) => `${sName(staff('tech'))} rozpracował, jak kadra (${natName(c.nat)}) ustawia wiązania – to daje im lepszy kąt nart w locie. Rozwiązanie jest na granicy przepisów.`,
+      choices: [
+        { t: 'Skopiować rozwiązanie', odds: () => [B(0.5), S('tech', 0.4)], ok: { hint: 'sprzęt +0,4 (10 tyg.)', fx: () => { mod('equip', 0.4, 10, 'Nowe ustawienie wiązań'); return 'Nasze narty niosą wyraźnie lepiej.'; } }, fail: { hint: 'ryzyko DSQ +100% (4 tyg.), zarząd −2', fx: () => { mod('dsq', 1.0, 4, 'Wiązania pod lupą FIS'); board(-2); return 'Kontrolerzy FIS szybko zauważyli zmiany w wiązaniach.'; } } },
+        { t: 'Zapytać FIS o interpretację', odds: () => [B(0.45), BRD(0.2)], ok: { hint: 'FIS dopuszcza: sprzęt +0,3 (10 tyg.)', fx: () => { mod('equip', 0.3, 10, 'Nowe ustawienie wiązań'); return 'FIS potwierdził, że rozwiązanie jest legalne – wdrażamy je bez ryzyka.'; } }, fail: { hint: 'FIS zakazuje – bez efektu', fx: () => 'FIS uznał rozwiązanie za niezgodne z duchem przepisów.' } },
+        { t: 'Zgłosić rywali do FIS', odds: () => [B(0.35), BRD(0.2)], ok: { hint: 'zarząd +2, popularność +1', fx: () => { board(2); pop(1); return 'FIS nakazał rywalom zmianę ustawień. Media chwalą naszą czujność.'; } }, fail: { hint: 'zarząd −1, popularność −1', fx: () => { board(-1); pop(-1); return 'FIS nie dopatrzył się naruszeń, a my wyszliśmy na donosicieli.'; } } },
+      ],
+    },
+    {
+      id: 'glacier_camp', cat: 'trening', w: 3, phase: 'summer', cd: 30,
+      when: () => (group('A').length ? {} : null),
+      title: () => 'Zgrupowanie na lodowcu',
+      text: () => 'Trener proponuje jesienne zgrupowanie na lodowcu: pierwsze skoki na śniegu przed sezonem i trening odbicia w zimowych warunkach.',
+      choices: [
+        { t: 'Jedziemy na lodowiec', cost: () => 40000, pay: 'Zgrupowanie na lodowcu', hint: 'zmęczenie kadry A +5', fx: () => { group('A').forEach((x) => fatigue(x, 5)); return ''; }, odds: () => [B(0.55), S('coachA')], ok: { hint: 'wybicie kadry A +0,8', fx: () => { group('A').forEach((x) => attr(x, 'takeoff', 0.8)); return 'Zawodnicy szybko złapali czucie śniegu.'; } }, fail: { hint: 'wybicie kadry A +0,2', fx: () => { group('A').forEach((x) => attr(x, 'takeoff', 0.2)); return 'Pogoda nie dopisała – połowa treningów odwołana.'; } } },
+        { t: 'Zostać na igelicie', hint: 'brak efektu', fx: () => 'Przygotowania toczą się w kraju.' },
+      ],
+    },
+    {
+      id: 'hidden_pain', cat: 'zdrowie', w: 4, phase: 'season', cd: 25,
+      when: () => { const w = upcoming(); if (!w || !w.events.some((e) => ['WC', 'WCH', 'OWG', 'SFWC'].includes(e.level))) return null; const j = pick(healthy(group('A'))); return j ? { jid: j.id } : null; },
+      title: (c) => `${nm(J(c.jid))} ukrywał ból kolana`,
+      text: (c) => `Fizjoterapeuta odkrył, że ${nm(J(c.jid))} od kilku dni skacze z bólem kolana i nikomu nic nie mówił. Przed nami ważne zawody.`,
+      choices: [
+        { t: 'Rezonans i tydzień przerwy', cost: () => 5000, pay: 'Badania diagnostyczne', hint: 'opuści tydzień', fx: (c) => { suspend(J(c.jid), 1); return ''; }, odds: () => [B(0.75), S('physio')], ok: { hint: 'nic poważnego, zmęczenie −20', fx: (c) => { fatigue(J(c.jid), -20); return 'Badanie wykazało tylko przeciążenie – zawodnik wypoczęty wraca do startów.'; } }, fail: { hint: 'drobny uraz: 3 tyg. przerwy', fx: (c) => { injure(J(c.jid), 3); return 'Rezonans pokazał naderwanie – dobrze, że wykryte wcześnie.'; } } },
+        { t: 'Leki przeciwbólowe i start', odds: (c) => [B(0.55), S('physio', 0.3), F('Zmęczenie zawodnika', -(J(c.jid).fatigue) / 400)], ok: { hint: 'skacze bez problemów', fx: () => 'Ból ustąpił – zawodnik wystartował normalnie.' }, fail: { hint: 'poważny uraz (4–8 tyg.)', fx: (c) => { injure(J(c.jid), U.randInt(4, 8)); morale(J(c.jid), -6); return 'Kolano nie wytrzymało obciążeń – czeka nas dłuższa przerwa.'; } } },
+        { t: 'Start, ale bez oficjalnych treningów', hint: 'zmęczenie −10', fx: (c) => { fatigue(J(c.jid), -10); return ''; }, odds: () => [B(0.65), S('physio', 0.2)], ok: { hint: 'kolano wytrzymuje', fx: () => 'Oszczędzanie kolana zdało egzamin.' }, fail: { hint: 'uraz 2 tyg., forma −1', fx: (c) => { injure(J(c.jid), 2); form(J(c.jid), -1); return 'Kolano odezwało się w konkursie.'; } } },
+      ],
+    },
+    {
+      id: 'club_release', cat: 'młodzież', w: 3, phase: 'any', cd: 30,
+      when: () => { const j = pick(group('J').filter((x) => x.pot >= 70)); return j ? { jid: j.id } : null; },
+      title: (c) => `Klub nie puszcza ${nm(J(c.jid))} na zgrupowanie`,
+      text: (c) => `Macierzysty klub ${nm(J(c.jid))} nie chce zwolnić zawodnika na zgrupowanie kadry juniorów – twierdzi, że stracą go na lokalne zawody i że federacja nic klubowi nie daje.`,
+      choices: [
+        { t: 'Zapłacić klubowi ekwiwalent', cost: () => 10000, pay: 'Ekwiwalent dla klubu', odds: () => [B(0.85)], ok: { hint: 'jedzie na zgrupowanie: cechy +0,5', fx: (c) => { attrsAll(J(c.jid), 0.5); return 'Junior pojechał na zgrupowanie i zrobił postępy.'; } }, fail: { hint: 'klub i tak go zatrzymuje', fx: () => 'Prezes klubu wziął pieniądze na sprzęt, ale zawodnika i tak nie puścił.' } },
+        { t: 'Nacisk przez zarząd federacji', odds: () => [B(0.45), BRD(0.3)], ok: { hint: 'jedzie na zgrupowanie: cechy +0,5', fx: (c) => { attrsAll(J(c.jid), 0.5); return 'Klub ugiął się pod presją.'; } }, fail: { hint: 'zarząd −2, morale juniora −5', fx: (c) => { board(-2); morale(J(c.jid), -5); return 'Konflikt z klubem trafił do mediów, a junior jest między młotem a kowadłem.'; } } },
+        { t: 'Odpuścić tym razem', hint: 'morale juniora −3', fx: (c) => { morale(J(c.jid), -3); return 'Junior zostaje w klubie.'; } },
+      ],
+    },
+    {
+      id: 'legend_criticism', cat: 'media', w: 4, phase: 'season', cd: 40,
+      when: () => (hasPts() && P().expectation ? { rank: myRank(), target: P().expectation.nc } : null),
+      title: () => 'Legenda krytykuje federację w telewizji',
+      text: (c) => `Były mistrz, dziś ekspert telewizyjny, w studiu ostro skrytykował pracę federacji i sztabu. Jesteśmy na ${c.rank}. miejscu w Pucharze Narodów (cel: ${c.target}.).`,
+      choices: [
+        { t: 'Odpowiedzieć na wizji', odds: (c) => [B(0.4), POP(0.3), IF(c.rank <= c.target, 'Wyniki zgodne z celem', 0.2), IF(c.rank > c.target + 1, 'Wyniki poniżej celu', -0.15)], ok: { hint: 'popularność +2, zarząd +1', fx: () => { pop(2); board(1); return 'Rzeczowa odpowiedź zrobiła dobre wrażenie na widzach.'; } }, fail: { hint: 'popularność −2', fx: () => { pop(-2); return 'Spór w studiu wypadł fatalnie – legenda miała lepsze riposty.'; } } },
+        { t: 'Zaprosić go na zgrupowanie kadry', odds: () => [B(0.55)], ok: { hint: 'popularność +1, psychika kadry A +0,5', fx: () => { pop(1); group('A').forEach((x) => attr(x, 'mental', 0.5)); return 'Legenda zmieniła zdanie i udzieliła zawodnikom kilku rad.'; } }, fail: { hint: 'zarząd −2', fx: () => { board(-2); return 'Krytykuje dalej – teraz z „wiedzą od środka".'; } } },
+        { t: 'Nie komentować', odds: () => [B(0.5)], ok: { hint: 'temat ucicha', fx: () => 'Po tygodniu nikt już o tym nie pamięta.' }, fail: { hint: 'zarząd −2', fx: () => { board(-2); return 'Milczenie federacji uznano za przyznanie się do błędów.'; } } },
+      ],
+    },
+    {
+      id: 'lottery_grant', cat: 'finanse', w: 3, phase: 'summer', cd: 50,
+      when: () => ({ big: Math.round((100000 + P().grant * 0.03) / 10000) * 10000 }),
+      title: () => 'Nabór wniosków z funduszu loterii',
+      text: (c) => `Fundusz rozwoju sportu (z dopłat do gier liczbowych) ogłosił nabór wniosków. Najlepsze projekty dostaną nawet ${k(c.big)}.`,
+      choices: [
+        { t: 'Zlecić wniosek profesjonalnej firmie', cost: () => 8000, pay: 'Przygotowanie wniosku grantowego', odds: () => [B(0.45), BRD(0.2), POP(0.2)], ok: { hint: 'pełna kwota grantu', fx: (c) => { money(c.big, 'Grant z funduszu loterii'); return `Wniosek przyznany: ${k(c.big)}!`; } }, fail: { hint: 'odrzucony', fx: () => 'Wniosek przepadł w ocenie merytorycznej.' } },
+        { t: 'Napisać wniosek własnymi siłami', odds: () => [B(0.2), POP(0.2)], ok: { hint: 'połowa kwoty grantu', fx: (c) => { money(Math.round(c.big / 2), 'Grant z funduszu loterii'); return `Udało się – ${k(Math.round(c.big / 2))} dla federacji.`; } }, fail: { hint: 'odrzucony', fx: () => 'Wniosek odrzucono z przyczyn formalnych.' } },
+        { t: 'Nie składać wniosku', hint: 'brak efektu', fx: () => 'Pieniądze trafią do innych dyscyplin.' },
+      ],
+    },
+    {
+      id: 'helmet_cams', cat: 'media', w: 3, phase: 'season', cd: 40,
+      when: () => (group('A').length >= 3 ? {} : null),
+      title: () => 'Kamery na kaskach',
+      text: () => 'Telewizja chce montować kamery na kaskach naszych zawodników – widzowie zobaczą skok oczami skoczka. Część zawodników mówi, że kamera ich rozprasza.',
+      choices: [
+        { t: 'Zgodzić się na zawody i treningi', hint: '+30 tys. €, popularność +1,5', fx: () => { money(30000, 'Kamery na kaskach'); pop(1.5); return 'Nagrania z kasków biją rekordy popularności.'; }, odds: () => [B(0.5), S('psych', 0.3)], ok: { hint: 'zawodnicy się przyzwyczajają', fx: () => '' }, fail: { hint: 'forma kadry A −0,8', fx: () => { group('A').forEach((x) => form(x, -0.8)); return 'Kamery wyraźnie rozpraszają część zawodników.'; } } },
+        { t: 'Tylko na treningach', hint: '+10 tys. €', fx: () => { money(10000, 'Kamery na kaskach (treningi)'); return ''; }, odds: () => [B(0.55)], ok: { hint: 'popularność +0,5', fx: () => { pop(0.5); return 'Materiały z treningów spodobały się widzom.'; } }, fail: { hint: 'bez efektu', fx: () => 'Telewizja wyemitowała tylko kilka krótkich ujęć.' } },
+        { t: 'Odmówić', hint: 'brak efektu', fx: () => 'Kaski zostają bez kamer.' },
+      ],
+    },
+    {
+      id: 'summer_fanzone', cat: 'kibice', w: 3, phase: 'summer', cd: 40,
+      when: () => { const h = pick(bigHills()); return h ? { hid: h.id } : null; },
+      title: (c) => `Letnie święto skoków w ${hill(c.hid).city}`,
+      text: (c) => `Miasto ${hill(c.hid).city} proponuje letnią imprezę na skoczni ${hill(c.hid).name}: pokazowe skoki kadry, strefa kibica, koncert.`,
+      choices: [
+        { t: 'Duża impreza z koncertem', cost: () => 40000, pay: 'Letnie święto skoków', odds: () => [B(0.5), POP(0.4)], ok: { hint: '+70 tys. € z biletów, popularność +2', fx: () => { money(70000, 'Bilety – letnie święto skoków'); pop(2); return 'Komplet publiczności i świetna atmosfera!'; } }, fail: { hint: '+15 tys. €, popularność +0,5', fx: () => { money(15000, 'Bilety – letnie święto skoków'); pop(0.5); return 'Ulewny deszcz przegonił część kibiców.'; } } },
+        { t: 'Skromny piknik rodzinny', cost: () => 8000, pay: 'Piknik na skoczni', odds: () => [B(0.6)], ok: { hint: 'popularność +1', fx: () => { pop(1); return 'Rodziny z dziećmi bawiły się świetnie.'; } }, fail: { hint: 'bez efektu', fx: () => 'Piknik przeszedł bez echa.' } },
+        { t: 'Nie organizować', hint: 'brak efektu', fx: () => 'Skocznia ma spokojne lato.' },
+      ],
+    },
+    {
+      id: 'coach_intern', cat: 'sztab', w: 3, phase: 'any', cd: 50,
+      when: () => (staff('coachA') ? {} : null),
+      title: () => 'Młody trener prosi o staż',
+      text: () => 'Ambitny absolwent AWF z certyfikatem trenerskim chce odbyć bezpłatny staż w sztabie kadry A. Ma ciekawe pomysły, ale zero doświadczenia.',
+      choices: [
+        { t: 'Przyjąć na staż', odds: () => [B(0.45), S('coachA', 0.3)], ok: { hint: 'trening +1% (20 tyg.), nowy trener na rynku po sezonie', fx: () => { mod('train', 0.01, 20, 'Stażysta w sztabie'); const x = W.genStaff(pick(['coachB', 'coachJ']), U.randInt(58, 72), st().nation, 4); x.age = U.randInt(25, 29); x.salary = Math.round(x.salary * 0.7 / 1000) * 1000; st().staffMarket.unshift(x); return `${sName(x)} świetnie się sprawdził – po sezonie możesz go zatrudnić (rynek sztabu).`; } }, fail: { hint: 'trening −1% (6 tyg.)', fx: () => { mod('train', -0.01, 6, 'Chaos w sztabie'); return 'Stażysta więcej przeszkadzał, niż pomagał.'; } } },
+        { t: 'Odmówić', hint: 'brak efektu', fx: () => 'Sztab pracuje w dotychczasowym składzie.' },
+      ],
+    },
+    {
+      id: 'suit_rule_change', cat: 'przepisy', w: 4, phase: 'summer', cd: 40,
+      when: () => ({}),
+      title: () => 'FIS zmienia przepisy o kombinezonach',
+      text: () => 'Od nowego sezonu kombinezony mają być bardziej dopasowane, zmieniają się też tolerancje pomiaru. Producenci materiałów dopiero dostosowują ofertę.',
+      choices: [
+        { t: 'Szyć nowe kombinezony od razu', cost: () => 40000, pay: 'Kombinezony wg nowych przepisów', odds: () => [B(0.55), S('tech', 0.4)], ok: { hint: 'sprzęt +0,3 (15 tyg.) – jesteśmy przed rywalami', fx: () => { mod('equip', 0.3, 15, 'Szybka adaptacja do przepisów'); return 'Wyprzedziliśmy rywali – nasze kombinezony są gotowe i świetnie dopasowane.'; } }, fail: { hint: 'bez przewagi', fx: () => 'Interpretacja FIS się zmieniła – część pracy trzeba było powtórzyć.' } },
+        { t: 'Poczekać na interpretacje FIS', odds: () => [B(0.45), S('tech', 0.3)], ok: { hint: 'bez strat', fx: () => 'Zdążyliśmy przygotować sprzęt na czas.' }, fail: { hint: 'sprzęt −0,4 (10 tyg.)', fx: () => { mod('equip', -0.4, 10, 'Spóźniona adaptacja do przepisów'); return 'Na starcie sezonu nasze kombinezony odstają od konkurencji.'; } } },
+      ],
+    },
+    {
+      id: 'sponsor_shoot', cat: 'sponsorzy', w: 3, phase: 'season', cd: 30,
+      when: () => { const w = upcoming(); return w && w.events.some((e) => e.level === 'WC') && group('A').length ? {} : null; },
+      title: () => 'Sesja zdjęciowa dla sponsora',
+      text: () => 'Sponsor generalny chce zrobić sesję zdjęciową z kadrą A – akurat w dniu przed konkursem Pucharu Świata.',
+      choices: [
+        { t: 'Zgodzić się', hint: '+15 tys. €, zmęczenie kadry A +5', fx: () => { money(15000, 'Sesja zdjęciowa dla sponsora'); group('A').forEach((x) => fatigue(x, 5)); return ''; }, odds: () => [B(0.55)], ok: { hint: 'bez wpływu na formę', fx: () => 'Sesja poszła sprawnie.' }, fail: { hint: 'forma kadry A −0,6', fx: () => { group('A').forEach((x) => form(x, -0.6)); return 'Sesja przeciągnęła się do wieczora.'; } } },
+        { t: 'Przełożyć na tydzień bez zawodów', odds: () => [B(0.5), POP(0.3)], ok: { hint: '+10 tys. €', fx: () => { money(10000, 'Sesja zdjęciowa dla sponsora'); return 'Sponsor zgodził się na nowy termin.'; } }, fail: { hint: 'sponsorzy −4% (8 tyg.)', fx: () => { mod('sponsor', -0.04, 8, 'Niezadowolony sponsor'); return 'Sponsor jest niezadowolony z przełożenia.'; } } },
+        { t: 'Odmówić', hint: 'sponsorzy −3% (8 tyg.)', fx: () => { mod('sponsor', -0.03, 8, 'Niezadowolony sponsor'); return 'Kadra skupia się na zawodach.'; } },
+      ],
+    },
+    {
+      id: 'star_skip_trip', cat: 'zawodnicy', w: 4, phase: 'season', cd: 30,
+      when: () => { const w = upcoming(); if (!w) return null; const e = w.events.find((x) => x.level === 'WC' && ['JPN', 'USA', 'CAN', 'CHN', 'KOR', 'KAZ'].includes(W.getHill(x.hill).nation || '')); if (!e) return null; const j = pick(healthy(group('A').filter((x) => ovr(x) >= 82))); return j ? { jid: j.id, city: W.getHill(e.hill).city } : null; },
+      title: (c) => `${nm(J(c.jid))} nie chce lecieć do ${c.city}`,
+      text: (c) => `${nm(J(c.jid))} prosi o pominięcie wyjazdu do ${c.city}. Chce odpocząć i potrenować w kraju przed kolejnymi zawodami w Europie.`,
+      choices: [
+        { t: 'Zgodzić się', hint: 'opuści ten tydzień, zmęczenie −30', fx: (c) => { const j = J(c.jid); suspend(j, 1); fatigue(j, -30); return ''; }, odds: () => [B(0.6), S('coachB', 0.2)], ok: { hint: 'forma +1,5', fx: (c) => { form(J(c.jid), 1.5); return 'Spokojny tydzień treningów w kraju zrobił swoje.'; } }, fail: { hint: 'forma −0,5', fx: (c) => { form(J(c.jid), -0.5); return 'Przerwa w startach wybiła go z rytmu.'; } } },
+        { t: 'Musi lecieć z kadrą', odds: (c) => [B(0.45), MEN(J(c.jid))], ok: { hint: 'morale −2', fx: (c) => { morale(J(c.jid), -2); return 'Zawodnik poleciał bez większego marudzenia.'; } }, fail: { hint: 'morale −8, zmęczenie +10', fx: (c) => { morale(J(c.jid), -8); fatigue(J(c.jid), 10); return 'Zawodnik poleciał niechętnie i bardzo źle zniósł zmianę czasu.'; } } },
+      ],
+    },
+    {
+      id: 'cryo_chamber', cat: 'zdrowie', w: 3, phase: 'any', cd: 50,
+      when: () => ({}),
+      title: () => 'Kriokomora dla kadry',
+      text: () => 'Fizjoterapeuci przekonują, że kriokomora przyspieszy regenerację po treningach i ograniczy urazy przeciążeniowe.',
+      choices: [
+        { t: 'Kupić własną kriokomorę', cost: () => 70000, pay: 'Zakup kriokomory', odds: () => [B(0.7), S('physio', 0.3)], ok: { hint: 'ryzyko kontuzji −15% (40 tyg.)', fx: () => { mod('injury', -0.15, 40, 'Kriokomora'); return 'Zawodnicy regenerują się wyraźnie szybciej.'; } }, fail: { hint: 'ryzyko kontuzji −5% (40 tyg.)', fx: () => { mod('injury', -0.05, 40, 'Kriokomora'); return 'Efekty są, ale mniejsze, niż obiecywano.'; } } },
+        { t: 'Wynająć na sezon', cost: () => 20000, pay: 'Wynajem kriokomory', odds: () => [B(0.6)], ok: { hint: 'ryzyko kontuzji −6% (15 tyg.), zmęczenie kadry A −10', fx: () => { mod('injury', -0.06, 15, 'Kriokomora (wynajem)'); group('A').forEach((x) => fatigue(x, -10)); return 'Regularne sesje pomagają zawodnikom.'; } }, fail: { hint: 'ryzyko kontuzji −3% (15 tyg.)', fx: () => { mod('injury', -0.03, 15, 'Kriokomora (wynajem)'); return 'Ośrodek jest daleko, zawodnicy rzadko z niego korzystają.'; } } },
+        { t: 'Nie teraz', hint: 'brak efektu', fx: () => 'Regeneracja po staremu.' },
+      ],
+    },
+    {
+      id: 'hill_homologation', cat: 'infrastruktura', w: 3, phase: 'any', cd: 50,
+      when: () => { const h = pick(bigHills()); return h ? { hid: h.id } : null; },
+      title: (c) => `Inspektor FIS na skoczni ${hill(c.hid).name}`,
+      text: (c) => `Inspektor FIS zakwestionował profil zeskoku na skoczni ${hill(c.hid).name} (${hill(c.hid).city}). Bez poprawek homologacja może nie zostać przedłużona.`,
+      choices: [
+        { t: 'Przeprofilować zeskok', hint: 'stan skoczni +5%', cost: (c) => Math.round(SJM.HILL_TYPES[hill(c.hid).type].cost * 0.03), pay: 'Przeprofilowanie zeskoku', fx: (c) => { const h = hill(c.hid); h.condition = Math.min(100, h.condition + 5); return 'Zeskok spełnia wszystkie normy.'; } },
+        { t: 'Wnioskować o odstępstwo', odds: () => [B(0.5), BRD(0.2)], ok: { hint: 'FIS przyznaje odstępstwo', fx: () => 'FIS przedłużył homologację z zaleceniami.' }, fail: { hint: 'stan skoczni −15%, zarząd −2', fx: (c) => { const h = hill(c.hid); h.condition = Math.max(0, h.condition - 15); board(-2); return 'FIS wstrzymał homologację – skocznia wymaga pilnych prac.'; } } },
+      ],
+    },
+    {
+      id: 'jumper_book', cat: 'media', w: 3, phase: 'any', cd: 50,
+      when: () => { const j = pick(group('A').filter((x) => age(x) >= 26)); return j ? { jid: j.id } : null; },
+      title: (c) => `${nm(J(c.jid))} pisze autobiografię`,
+      text: (c) => `${nm(J(c.jid))} kończy pracę nad książką o swojej karierze. Wydawca zapowiada „szczere kulisy pracy kadry". Zarząd chciałby przeczytać tekst przed publikacją.`,
+      choices: [
+        { t: 'Pełna swoboda', hint: 'popularność +1,5', fx: () => { pop(1.5); return ''; }, odds: () => [B(0.5)], ok: { hint: 'morale +5', fx: (c) => { morale(J(c.jid), 5); return 'Książka jest ciepła i zabawna – świetna promocja skoków.'; } }, fail: { hint: 'zarząd −3', fx: () => { board(-3); return 'W książce nie brakuje uszczypliwości wobec działaczy.'; } } },
+        { t: 'Poprosić o autoryzację tekstu', odds: (c) => [B(0.55), MOR(J(c.jid))], ok: { hint: 'popularność +1', fx: () => { pop(1); return 'Zawodnik zgodził się na drobne poprawki.'; } }, fail: { hint: 'morale −6', fx: (c) => { morale(J(c.jid), -6); return 'Zawodnik uznał to za cenzurę.'; } } },
+        { t: 'Zakazać publikacji w trakcie kariery', hint: 'zarząd +1, morale −8', fx: (c) => { board(1); morale(J(c.jid), -8); return 'Książka poczeka na koniec kariery.'; } },
+      ],
+    },
+    {
+      id: 'anniversary_gala', cat: 'zarząd', w: 2, phase: 'summer', cd: 60,
+      when: () => ({}),
+      title: () => 'Jubileusz federacji',
+      text: () => 'Federacja obchodzi okrągłą rocznicę powstania. Prezes oczekuje godnych obchodów z udziałem sponsorów, legend i polityków.',
+      choices: [
+        { t: 'Uroczysta gala', cost: () => 25000, pay: 'Gala jubileuszowa', odds: () => [B(0.55), POP(0.3)], ok: { hint: 'zarząd +4, +20 tys. € od sponsorów', fx: () => { board(4); money(20000, 'Darowizny sponsorów na gali'); return 'Gala była wielkim sukcesem – sponsorzy sypnęli groszem.'; } }, fail: { hint: 'zarząd +1', fx: () => { board(1); return 'Gala była poprawna, ale bez fajerwerków.'; } } },
+        { t: 'Skromne obchody', odds: () => [B(0.5)], ok: { hint: 'zarząd +1', fx: () => { board(1); return 'Skromnie, ale z klasą.'; } }, fail: { hint: 'zarząd −2', fx: () => { board(-2); return 'Prezes uważa, że jubileusz potraktowano po macoszemu.'; } } },
+      ],
+    },
   ];
   // wyniki z poprzedniego tygodnia (dla wydarzeń reagujących)
   function prevResults() {
