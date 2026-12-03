@@ -841,7 +841,7 @@ SJM.UI = (function () {
   ];
   const HILL_TYPE_NAMES = { small: 'mała', medium: 'średnia', normal: 'normalna', large: 'duża', giant: 'gigantyczna', flying: 'mamut' };
   const WEEKDAYS = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'];
-  const TOUR_OFFSETS = { TCS: [0, 3, 5, 7] };
+  const TOUR_OFFSETS = { TCS: SJM.CAL.TCS_OFFSETS };
 
   // wszystkie konkursy sezonu z datą (kolejne konkursy w weekendzie w kolejnych dniach)
   function calendarEvents() {

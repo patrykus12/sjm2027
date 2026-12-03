@@ -32,6 +32,35 @@ SJM.CAL = (function () {
     { wc: ['planica_f', ['ind', 'team', 'ind']], fixedWC: true, coc: ['almaty', ['ind', 'ind']], fis: ['hinzenbach', ['ind', 'ind']] },
     { nat: true },
   ];
+  // Daty tygodni zimy zakotwiczone jak w prawdziwym kalendarzu FIS (niezależnie od roku):
+  // TCS zawsze 29.12 / 1.01 / 4.01 / 6.01 (data tygodnia = 29.12, przesunięcia w TCS_OFFSETS),
+  // przed TCS 5 weekendów kończących się Engelbergiem (ostatnia sobota ≤ 22.12),
+  // po TCS od pierwszej soboty ≥ 7.01, finał w Planicy w sobotę 22–28.03, potem mistrzostwa kraju.
+  // Brakujące 1–2 tygodnie między styczniem a Planicą to przerwy wokół imprezy mistrzowskiej (tydzień 10).
+  const TCS_IDX = WINTER.findIndex((t) => t.tour === 'TCS');
+  const FINAL_IDX = WINTER.findIndex((t) => t.fixedWC);
+  const BIG_IDX = WINTER.findIndex((t) => t.bigIf === 'WCH_OWG');
+  const TCS_OFFSETS = [0, 3, 6, 8];
+  function lastSaturday(year, month, day) {
+    const d = new Date(year, month, day);
+    while (d.getDay() !== 6) d.setDate(d.getDate() - 1);
+    return d;
+  }
+  function winterDate(seasonYear, i) {
+    const E = seasonYear + 1;
+    if (i === TCS_IDX) return new Date(seasonYear, 11, 29);
+    if (i < TCS_IDX) { const d = lastSaturday(seasonYear, 11, 22); d.setDate(d.getDate() - (TCS_IDX - 1 - i) * 7); return d; }
+    const a = firstSaturday(E, 0, 7), fin = firstSaturday(E, 2, 22);
+    if (i >= FINAL_IDX) { const d = new Date(fin); d.setDate(d.getDate() + (i - FINAL_IDX) * 7); return d; }
+    // tygodnie TCS_IDX+1 .. FINAL_IDX-1: wolne tygodnie (1–2) przed i po imprezie mistrzowskiej
+    const extra = Math.round((fin - a) / 864e5 / 7) - (FINAL_IDX - TCS_IDX - 1);
+    let k = i - TCS_IDX - 1;
+    if (extra >= 1 && i >= BIG_IDX) k++;
+    if (extra >= 2 && i > BIG_IDX) k++;
+    const d = new Date(a); d.setDate(d.getDate() + k * 7);
+    return d;
+  }
+
   // impreza mistrzowska w tygodniu bigIf (rok zakończenia sezonu E)
   function bigOf(t, E) {
     if (t.bigIf === 'SFWC') return E % 2 === 0 ? 'SFWC' : null;
@@ -495,7 +524,7 @@ SJM.CAL = (function () {
     const E = seasonYear + 1;
     const p = st.player;
     const bids = p.hosted || {};
-    const first = firstSaturday(seasonYear, 10, 20); // listopad
+    const first = winterDate(seasonYear, 0);
     const weeks = [];
     let eid = 0;
     const ev = (o) => Object.assign({ id: 'e' + seasonYear + '_' + (eid++) }, o);
@@ -539,7 +568,7 @@ SJM.CAL = (function () {
 
     const wcWeeks = []; // zwykłe weekendy PŚ wg tygodnia zimy (do wykrycia turnieju nordyckiego)
     WINTER.forEach((t, i) => {
-      const d = new Date(first); d.setDate(d.getDate() + i * 7);
+      const d = winterDate(seasonYear, i);
       // okresy kwotowe: 1 = start → przed TCS, 2 = TCS → styczeń, 3 = luty (impreza mistrzowska) → koniec
       const w = { date: d.toISOString(), label: '', events: [], period: i < 5 ? 1 : i < 10 ? 2 : 3 };
       const labels = [];
@@ -632,5 +661,5 @@ SJM.CAL = (function () {
     return t;
   }
 
-  return { build, fixSummer, olympicPick, eventTitle, weekCount, SUMMER_WEEKS: SUMMER.length + AUTUMN_WEEKS, circuit, decideCircuit, myVenues, inCircuit, CYCLES, venueCity, nordicName, flyingWeekends, FLY_MIN, FLY_MAX, MAX_BIDS, hosts, hostOf, decideHosts, olympicHostSoon, olympicBenefits, openEdition, upcoming, wjcHost, BIG_NAMES };
+  return { build, fixSummer, olympicPick, eventTitle, weekCount, SUMMER_WEEKS: SUMMER.length + AUTUMN_WEEKS, circuit, decideCircuit, myVenues, inCircuit, CYCLES, venueCity, nordicName, flyingWeekends, FLY_MIN, FLY_MAX, MAX_BIDS, hosts, hostOf, decideHosts, olympicHostSoon, olympicBenefits, openEdition, upcoming, wjcHost, BIG_NAMES, TCS_OFFSETS, winterDate };
 })();
