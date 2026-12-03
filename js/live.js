@@ -91,6 +91,7 @@ SJM.LIVE = (function () {
     L.tour = tourBase(ev);
     L.nc = ncBase(ev);
     L.cls = clsBase(ev);
+    L.bibs = bibsOf(res, ev);
     const tabs = [['main', 'Konkurs']].concat(L.cls.map((c, k) => ['cls' + k, c.name]), L.tour ? [['tour', 'Klasyfikacja ' + L.tour.name]] : [], L.nc ? [['nc', L.nc.name]] : []);
     const left = L.queue.length;
     SJM.UI.openModal(`<button class="close" data-act="close">×</button>
@@ -421,6 +422,7 @@ SJM.LIVE = (function () {
       const lead = rows[0] ? (L.res.type === 'team' ? `${W.flag(rows[0][0])} ${W.nationData(rows[0][0]).name}` : s.jumpers[rows[0][0]] ? `${W.flag(s.jumpers[rows[0][0]].nation)} ${U.esc(W.fullName(s.jumpers[rows[0][0]]))}` : '?') : '–';
       card.innerHTML = `<div class="muted small">${doneLbl.toUpperCase()}</div><div class="nm">Prowadzi: ${lead}</div>
         <div class="small mt">${mine.length ? 'Nasi: ' + mine.map(([k, r]) => `<b>${r}.</b> ${L.res.type === 'team' ? '' : U.esc(W.fullName(s.jumpers[k]))}`).join(' · ') : '<span class="muted">Brak naszych w stawce.</span>'}</div>
+        ${!nextFr.team && s.jumpers[nextFr.jump.id] ? `<div class="small mt">${nextFr.round === 1 ? '1. serię' : nextFr.round + '. serię'} otworzy: ${bibTag(nextFr)}${W.flag(s.jumpers[nextFr.jump.id].nation)} ${U.esc(W.fullName(s.jumpers[nextFr.jump.id]))}</div>` : ''}
         <div class="row mt"><button class="btn primary" id="lv-cont">▶ ${nextLbl}</button></div>`;
       document.getElementById('lv-cont').onclick = () => resume();
     }
@@ -478,7 +480,7 @@ SJM.LIVE = (function () {
     const before = fr.round >= 2 && L.stand && L.standRound === fr.round && L.stand[fr.team || j.id] ? `<div class="small mt">Przed skokiem: <b>${L.stand[fr.team || j.id]}.</b> miejsce po ${fr.round - 1}. serii</div>` : '';
     const lead = j.x ? null : leadDist(fr);
     const leadTxt = lead !== null ? `<div class="small mt" style="color:#39ff6a">Do prowadzenia: <b>${U.fmt1(lead).replace('.0', '')} m</b> <span class="muted">(przy obecnym wietrze i notach po 18)</span></div>` : '';
-    card.innerHTML = `<div class="row between"><div class="nm">${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}</div><div class="muted small">${rnd} · belka ${fr.gate}</div></div><div class="muted">${jp ? W.nationData(jp.nation).name : ''}${jp ? ' · ocena ' + Math.round(W.overall(jp)) : ''}</div>${before}${leadTxt}${koLine(fr, false)}${nxt}`;
+    card.innerHTML = `<div class="row between"><div class="nm">${bibTag(fr)}${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}</div><div class="muted small">${rnd} · belka ${fr.gate}</div></div><div class="muted">${jp ? W.nationData(jp.nation).name : ''}${jp ? ' · ocena ' + Math.round(W.overall(jp)) : ''}</div>${before}${leadTxt}${koLine(fr, false)}${nxt}`;
     drawLead(lead);
     document.getElementById('live-gate').textContent = `Belka ${fr.gate}`;
     const wind = document.getElementById('live-wind');
@@ -529,7 +531,7 @@ SJM.LIVE = (function () {
     const rank = currentRank(fr);
     const q = secured(fr);
     const nxt = nextLine();
-    card.innerHTML = `<div class="row between"><div class="nm">${rank ? `<span class="rankbig" title="Aktualne miejsce">${rank}.</span>` : ''}${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}${q ? ' <span class="qmark" title="Pewny awans">Q</span>' : ''}</div><div class="muted small">${roundLabel(fr)} · belka ${fr.gate}</div></div>
+    card.innerHTML = `<div class="row between"><div class="nm">${rank ? `<span class="rankbig" title="Aktualne miejsce">${rank}.</span>` : ''}${bibTag(fr)}${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}${q ? ' <span class="qmark" title="Pewny awans">Q</span>' : ''}</div><div class="muted small">${roundLabel(fr)} · belka ${fr.gate}</div></div>
       <div class="row between"><div class="dist">${j.x ? '<span class="neg">DSQ</span>' : U.fmt1(j.d).replace('.0', '') + ' m'}${j.f ? ' <span class="neg" style="font-size:16px">UPADEK</span>' : ''}</div>
       <div style="text-align:right"><div class="small muted">punkty</div><div style="font-size:22px;font-weight:800">${j.x ? '0' : U.fmt1(j.p)}</div></div></div>
       <div class="row between small"><div class="notes">${notes}</div><div class="muted">wiatr ${j.wp >= 0 ? '+' : ''}${U.fmt1(j.wp)} pkt${j.gp ? ` · belka +${U.fmt1(j.gp)} pkt` : ''}</div></div>${koLine(fr, true)}${nxt}`;
@@ -582,7 +584,25 @@ SJM.LIVE = (function () {
     if (!nx) return '<div class="small muted mt">Następny: — (ostatni skok)</div>';
     if (cur && nx.round !== cur.round) return `<div class="small muted mt">Następny: — koniec ${cur.round === 0 ? 'kwalifikacji' : cur.round + '. serii'}</div>`;
     const jp = s.jumpers[nx.jump.id];
-    return `<div class="small mt">Następny: ${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}${nx.team ? ` <span class="muted">(${U.esc(W.nationData(nx.team).name)})</span>` : ''}</div>`;
+    return `<div class="small mt">Następny: ${bibTag(nx)}${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}${nx.team ? ` <span class="muted">(${U.esc(W.nationData(nx.team).name)})</span>` : ''}</div>`;
+  }
+
+  // ---------- Numery startowe (konkurs indywidualny) ----------
+  // kwalifikacje: wg kolejności startu; PŚ i LGP po kwalifikacjach: numer = miejsce w kwalifikacjach
+  // (1. serię otwiera nr 50, kończy nr 1 – przepisy od 2026/27; numery zostają na cały konkurs);
+  // pozostałe konkursy: wg kolejności startu 1. serii
+  function bibsOf(res, ev) {
+    if (!res || res.type !== 'ind') return null;
+    const q = {}, c = {};
+    if (res.qual) (res.qual.order || []).forEach((id, i) => (q[id] = i + 1));
+    if (res.qual && (ev.level === 'WC' || ev.level === 'SGP')) res.qual.jumps.filter((x) => x.q).forEach((x, i) => (c[x.id] = i + 1));
+    else if (res.rounds[0]) res.rounds[0].order.forEach((id, i) => (c[id] = i + 1));
+    return { q, c };
+  }
+  function bibTag(fr) {
+    if (fr.team || !L.bibs) return '';
+    const n = (fr.round === 0 ? L.bibs.q : L.bibs.c)[fr.jump.id];
+    return n ? `<span class="bib" title="Numer startowy">${n}</span>` : '';
   }
   // limit awansu w bieżącej rundzie (konkurs indywidualny): kwalifikacje → 1. seria, 1. seria → 2. seria
   function cutOf(round) {
