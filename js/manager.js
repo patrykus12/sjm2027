@@ -22,6 +22,18 @@ SJM.M = (function () {
       s.player.igelitData = true;
       for (const h of s.player.hills || []) { const d = SJM.HILLS.find((x) => x.id === h.id); if (d && d.igelit && h.builtin) h.igelit = true; }
     }
+    // skocznie wycofane (np. Borowiec): znikają z naszych obiektów, kandydatur i projektów; zawody w kalendarzu dostają zastępcę
+    if (s.player && SJM.DEFUNCT_HILLS) {
+      const dead = new Set(SJM.DEFUNCT_HILLS.map((h) => h.id)), p = s.player;
+      const gone = (p.hills || []).filter((h) => dead.has(h.id) && h.builtin);
+      if (gone.length) {
+        p.hills = p.hills.filter((h) => !gone.includes(h));
+        p.projects = (p.projects || []).filter((pr) => !dead.has(pr.target));
+        for (const c of Object.keys(p.cycleBids || {})) p.cycleBids[c] = p.cycleBids[c].filter((id) => !dead.has(id));
+        news('Skocznia wycofana', `${gone.map((h) => h.name).join(', ')} nie funkcjonuje – obiekt został wykreślony z rejestru FIS i nie służy już do treningów ani zawodów.`, 'infra');
+      }
+      SJM.CAL.dropDefunct();
+    }
     if (s.standings) { s.standings.sgp = s.standings.sgp || {}; s.standings.scoc = s.standings.scoc || {}; }
     // Puchar Narodów LGP (starsze zapisy): odtworzony z rozegranych konkursów LGP
     if (s.standings && !s.standings.snc) {

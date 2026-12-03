@@ -24,7 +24,7 @@ SJM.W = (function () {
     }
     // skocznie zbudowane w trakcie gry (np. olimpijskie kompleksy gospodarzy AI)
     const extra = st && st.extraHills && st.extraHills.find((x) => x.id === id);
-    return extra || SJM.HILLS.find((h) => h.id === id);
+    return extra || SJM.HILLS.find((h) => h.id === id) || (SJM.DEFUNCT_HILLS || []).find((h) => h.id === id);
   }
 
   function hillType(K) {

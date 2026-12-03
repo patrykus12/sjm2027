@@ -20,7 +20,7 @@ SJM.CAL = (function () {
     { wc: ['klingenthal', ['ind', 'ind']], coc: ['oberstdorf', ['ind', 'ind']], fis: ['villach', ['ind', 'ind']] },
     { wc: ['engelberg', ['ind', 'ind']], coc: ['predazzo', ['ind', 'ind']], fis: ['planica_nh', ['ind', 'ind']] },
     { tour: 'TCS', label: 'Turniej Czterech Skoczni', tcs: ['oberstdorf', 'garmisch', 'innsbruck', 'bischofshofen'], coc: ['engelberg', ['ind', 'ind']], fis: ['szczyrk', ['ind', 'ind']] },
-    { wc: ['zakopane', ['team', 'ind']], coc: ['garmisch', ['ind', 'ind']], fis: ['borovets', ['ind', 'ind']] },
+    { wc: ['zakopane', ['team', 'ind']], coc: ['garmisch', ['ind', 'ind']], fis: ['eisenerz', ['ind', 'ind']] },
     { wc: ['oberstdorf_f', ['ind', 'ind']], coc: ['zakopane', ['ind', 'ind']], fis: ['zakopane_nh', ['ind', 'ind']] },
     { wc: ['sapporo', ['ind', 'ind']], bigIf: 'SFWC', coc: ['sapporo', ['ind', 'ind']], fis: ['falun_nh', ['ind', 'ind']] },
     { wc: ['willingen', ['ind', 'ind']], coc: ['brotterode', ['ind', 'ind']], fis: ['rasnov', ['ind', 'ind']] },
@@ -145,7 +145,31 @@ SJM.CAL = (function () {
     for (const [c, list] of Object.entries(SLOTS)) for (const d of list) if (!(d.slot in s.circuit[c])) s.circuit[c][d.slot] = d.def;
     // zapisy z wersji z Raw Air jako pakietem
     for (const [k, v] of Object.entries(s.circuit.WC)) if (v === 'RAW') s.circuit.WC[k] = Object.values(s.circuit.WC).includes('vikersund') ? 'oslo' : 'vikersund';
+    // skocznie wycofane: weekend bez gospodarza (w sezonie zastępstwo, po sezonie FIS obsadza go od nowa)
+    for (const c of Object.values(s.circuit)) for (const [k, v] of Object.entries(c)) if (DEFUNCT.has(v)) c[k] = null;
     return s.circuit;
+  }
+  const DEFUNCT = new Set((SJM.DEFUNCT_HILLS || []).map((h) => h.id));
+  // starsze zapisy: nierozegrane zawody bieżącego sezonu na wycofanej skoczni dostają zastępcę (albo wypadają)
+  function dropDefunct() {
+    const s = S();
+    if (!s || !s.calendar || !DEFUNCT.size) return;
+    circuit();
+    s.calendar.weeks.forEach((w, i) => {
+      if (i < (s.week || 0)) return;
+      const repl = {};
+      for (const e of w.events) {
+        if (!DEFUNCT.has(e.hill) || (s.results && s.results[e.id])) continue;
+        if (!(e.level in repl)) {
+          const cand = CYCLES[e.level] ? aiCandidates(e.level, { summer: !!w.summer }, new Set(w.events.map((x) => x.hill)), null) : [];
+          repl[e.level] = cand.length ? weighted(cand) : null;
+        }
+        const oldCity = (SJM.W.getHill(e.hill) || {}).city;
+        if (repl[e.level]) { e.hill = repl[e.level]; e.standIn = true; if (oldCity && w.label) w.label = w.label.replace(oldCity, venueCity(e.hill)); }
+        else e.drop = true;
+      }
+      if (w.events.some((e) => e.drop)) w.events = w.events.filter((e) => !e.drop);
+    });
   }
   const isMine = (id) => S().player.hills.some((h) => h.id === id);
   const venueNat = (id) => (isMine(id) ? S().nation : (SJM.W.getHill(id) || {}).nation);
@@ -168,7 +192,7 @@ SJM.CAL = (function () {
   // czy skocznia może przejąć weekend: rozmiar wg cyklu, mamuty tylko w PŚ (zimą), latem tylko obiekty z igelitem
   function fits(cycle, def, id) {
     const h = SJM.W.getHill(id);
-    if (!h || h.K < MIN_K[cycle]) return false;
+    if (!h || h.defunct || h.K < MIN_K[cycle]) return false;
     if (h.K >= 170 && (cycle !== 'WC' || def.summer)) return false;
     if (cycle === 'WC' && FIXED_WC.has(id)) return false;
     if (def.summer) return isMine(id) ? !!h.igelit : SUMMER_VENUES.has(id) || !!h.igelit || /^oly/.test(id);
@@ -661,5 +685,5 @@ SJM.CAL = (function () {
     return t;
   }
 
-  return { build, fixSummer, olympicPick, eventTitle, weekCount, SUMMER_WEEKS: SUMMER.length + AUTUMN_WEEKS, circuit, decideCircuit, myVenues, inCircuit, CYCLES, venueCity, nordicName, flyingWeekends, FLY_MIN, FLY_MAX, MAX_BIDS, hosts, hostOf, decideHosts, olympicHostSoon, olympicBenefits, openEdition, upcoming, wjcHost, BIG_NAMES, TCS_OFFSETS, winterDate };
+  return { build, fixSummer, olympicPick, eventTitle, weekCount, SUMMER_WEEKS: SUMMER.length + AUTUMN_WEEKS, circuit, decideCircuit, myVenues, inCircuit, CYCLES, venueCity, nordicName, flyingWeekends, FLY_MIN, FLY_MAX, MAX_BIDS, hosts, hostOf, decideHosts, olympicHostSoon, olympicBenefits, openEdition, upcoming, wjcHost, BIG_NAMES, TCS_OFFSETS, winterDate, dropDefunct };
 })();

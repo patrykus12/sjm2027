@@ -97,7 +97,6 @@ SJM.HILLS = [
   { id: 'falun_nh',      name: 'Lugnet (normalna)',     city: 'Falun',           nation: 'SWE', K: 90,  HS: 100 },
   { id: 'pyeongchang',   name: 'Alpensia',              city: 'Pjongczang',      nation: 'KOR', K: 125, HS: 140 },
   { id: 'vorokhta',      name: 'Awanhard',              city: 'Worochta',        nation: 'UKR', K: 75,  HS: 84 },
-  { id: 'borovets',      name: 'Borowec',               city: 'Borowec',         nation: 'BUL', K: 75,  HS: 85 },
   { id: 'nizhny_tagil',  name: 'Aist',                  city: 'Niżny Tagił',     nation: 'RUS', K: 120, HS: 134 },
   { id: 'nizhny_tagil_nh', name: 'Aist (normalna)',     city: 'Niżny Tagił',     nation: 'RUS', K: 90,  HS: 97 },
   { id: 'chaikovsky',    name: 'Snieżinka',             city: 'Czajkowski',      nation: 'RUS', K: 125, HS: 140 },
@@ -174,6 +173,10 @@ SJM.HILLS = [
   { id: 'banska_bystrica', name: 'Skocznia Bańska Bystrzyca', city: 'Bańska Bystrzyca', nation: 'SVK', K: 58, HS: 65 },
   { id: 'banska_bystrica_s', name: 'Bańska Bystrzyca (mała)', city: 'Bańska Bystrzyca', nation: 'SVK', K: 38, HS: 42 },
   { id: 'bakuriani',     name: 'Skocznia Bakuriani',    city: 'Bakuriani',       nation: 'GEO', K: 55,  HS: 61 },
+];
+// Skocznie wycofane (nie funkcjonują): poza grą, zostają tylko do wyświetlania rozegranych tam konkursów w starszych zapisach
+SJM.DEFUNCT_HILLS = [
+  { id: 'borovets',      name: 'Borowec',               city: 'Borowec',         nation: 'BUL', K: 75,  HS: 85, defunct: true },
 ];
 
 // Skocznie klubowe i gminne w użytku (stan 2026): „Miasto:HS55,K40” – brakujący wymiar liczony w przybliżeniu (K ≈ 0,9·HS).
