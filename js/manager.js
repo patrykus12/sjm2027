@@ -2805,8 +2805,20 @@ SJM.M = (function () {
 
     // nabór młodzieży: talenty zgłaszają się do klubów w maju (przerwa liczona jest jednym blokiem,
     // więc wiadomość dostaje datę 15 maja); w zakładce Kluby są oznaczeni jako nowi do końca sezonu
+    p.pearls = [];
     const newMine = youthIntake();
     p.youthBonus = 0;
+    // perełka w naborze: trenerzy klubowi od razu o niej mówią (dokładny potencjał dalej ocenia koordynator szkolenia)
+    for (const x of p.pearls) {
+      const j = s.jumpers[x.id];
+      if (!j) continue;
+      news(x.gen ? `💎 Talent pokoleniowy: ${W.fullName(j)}` : `💎 Perełka w naborze: ${W.fullName(j)}`,
+        (x.gen ? `W klubach mówią o kimś wyjątkowym – takiego talentu nie było w kraju od pokoleń. ` : `Trenerzy klubowi wypatrzyli wyjątkowo zdolnego juniora. `) +
+        `<a data-act="jumper" data-id="${j.id}">${U.esc(W.fullName(j))}</a> (${W.age(j)} l.) trafił do naboru niezależnie od poziomu naszego szkolenia. Warto od razu dać mu dobrą opiekę w kadrze juniorów.`,
+        'youth', `${s.season}-05-15T12:00:00.000Z`);
+      summary.lines.push(`💎 ${x.gen ? 'Talent pokoleniowy' : 'Perełka'} w naborze: ${W.fullName(j)}`);
+    }
+    p.pearls = [];
     tickMods(8);
     summary.youth = newMine;
     for (const id of newMine) s.jumpers[id].newcomer = s.season;
@@ -2934,6 +2946,17 @@ SJM.M = (function () {
       if (x.drift >= 6 && prev < 6) lines.push(`📈 ${name}: boom w szkoleniu – mocne roczniki i inwestycje w dyscyplinę.`);
       if (x.drift <= -6 && prev > -6) lines.push(`📉 ${name}: kryzys szkolenia – słabsze roczniki i cięcia w związku.`);
     }
+    // nasz kraj: słabszy losowy cykl, działa tylko na nabór (liczbę i potencjał dzieci); reszta zależy od decyzji gracza
+    const p = s.player, prev = p.youthDrift || 0;
+    p.youthDrift = U.clamp(prev * 0.85 + U.gauss(0, YOUTH_DRIFT.sd), -YOUTH_DRIFT.max, YOUTH_DRIFT.max);
+    const T = YOUTH_DRIFT.msg;
+    const up = p.youthDrift >= T && prev < T, down = p.youthDrift <= -T && prev > -T;
+    const endUp = prev >= T && p.youthDrift < T, endDown = prev <= -T && p.youthDrift > -T;
+    const msg = up ? ['📈 Boom w szkoleniu', 'W klubach jest więcej chętnych dzieci i mocniejsze roczniki – najbliższe nabory będą liczniejsze i zdolniejsze.']
+      : down ? ['📉 Słabsze roczniki', 'Do klubów zgłasza się mniej dzieci, a roczniki są słabsze – najbliższe nabory będą skromniejsze. Akademia i popularność skoków pomagają to złagodzić.']
+      : endUp ? ['Koniec boomu w szkoleniu', 'Nabory wracają do zwykłego poziomu.']
+      : endDown ? ['Koniec słabszych roczników', 'Nabory wracają do zwykłego poziomu.'] : null;
+    if (msg) { lines.push(`${msg[0].startsWith('📈') || msg[0].startsWith('📉') ? '' : 'ℹ️ '}${msg[0]} (nasz kraj).`); news(msg[0], msg[1], 'youth'); }
     W.syncNations(s);
   }
   // po sezonie: rozwój młodych reprezentacji i (rzadko) przebudzenie kolejnej
@@ -2974,6 +2997,11 @@ SJM.M = (function () {
           + (p.facilities.academy - def.academy) * 0.8 + ((acc.youth || 0) - SMALL_HILL_REF) * 0.5 + (p.popularity - n.pop) / 30;
         count = Math.max(1, Math.floor(c) + (Math.random() < c - Math.floor(c) ? 1 : 0));
         potMean = YOUTH_POT(n.strength) + (p.youthBonus || 0) * 1.5 + (p.facilities.academy - def.academy) * 2.2 + (sc - def.scout) * 0.05 + (p.popularity - n.pop) * 0.04;
+        // boom / kryzys szkolenia w kraju (losowy cykl, jak u AI – słabszy)
+        const dr = p.youthDrift || 0;
+        potMean += dr * YOUTH_DRIFT.pot;
+        if (dr >= YOUTH_DRIFT.msg) count++;
+        else if (dr <= -YOUTH_DRIFT.msg && count > 1) count--;
       } else {
         const have = jumpersOf(n.code).length;
         // małe skocznie działają tak samo jak u gracza (odchylenie od przeciętnego kraju)
@@ -2988,12 +3016,16 @@ SJM.M = (function () {
         potMean += n.strength < 60 ? 5 : 2;
       }
       // loteria talentów: poza ścisłą czołówką co jakiś czas trafia się junior na miarę PŚ (jak Mizernykh czy Kapustík)
-      const gifted = n.strength < GIFTED.maxStrength && Math.random() < GIFTED.chance;
-      for (let i = 0; i < count + (gifted ? 1 : 0); i++) {
-        const j = gifted && i === count ? W.genJumper(n.code, U.randInt(15, 16), GIFTED.pot, GIFTED.sd) : W.genJumper(n.code, U.randInt(15, 16), potMean, 9);
+      // (czołówka rzadziej); do tego bardzo rzadko talent pokoleniowy – w każdym kraju, niezależnie od szkolenia
+      const gifted = Math.random() < (n.strength < GIFTED.maxStrength ? GIFTED.chance : GIFTED.strongChance);
+      const genT = Math.random() < TALENT_OF_GEN.chance;
+      const extra = [gifted && GIFTED, genT && TALENT_OF_GEN].filter(Boolean);
+      for (let i = 0; i < count + extra.length; i++) {
+        const sp = extra[i - count];
+        const j = sp ? W.genJumper(n.code, U.randInt(15, 16), sp.pot, sp.sd) : W.genJumper(n.code, U.randInt(15, 16), potMean, 9);
         j.group = isP ? 'R' : null;
         s.jumpers[j.id] = j;
-        if (isP) mine.push(j.id);
+        if (isP) { mine.push(j.id); if (sp) (s.player.pearls = s.player.pearls || []).push({ id: j.id, gen: sp === TALENT_OF_GEN }); }
       }
     }
     return mine;
@@ -3002,7 +3034,12 @@ SJM.M = (function () {
   // czołówka jak dawniej (Austria ok. 79), średniacy i słabsi wyżej (Finlandia 72,8 zamiast 70,9, Francja 70,4 zamiast 67,6);
   // przy 53 + 0,28 × siła szóstka potrajała w 10 sezonów pulę juniorów na poziom PŚ, a świat odjeżdżał średniakom
   const YOUTH_POT = (strength) => 60 + strength * 0.2;
-  const GIFTED = { maxStrength: 80, chance: 0.08, pot: 88, sd: 4 };
+  // perełki niezależne od szkolenia (akademia, skaut i siła kraju nie mają wpływu na samą szansę):
+  // GIFTED – junior na miarę PŚ (słabsze kraje częściej), TALENT_OF_GEN – talent pokoleniowy (Małysz, Prevc, Kobayashi), wszędzie
+  const GIFTED = { maxStrength: 80, chance: 0.08, strongChance: 0.05, pot: 88, sd: 4 };
+  const TALENT_OF_GEN = { chance: 0.015, pot: 95, sd: 2 };
+  // cykl szkolenia gracza (boom / słabszy rocznik): słabszy niż u AI i działa tylko na nabór
+  const YOUTH_DRIFT = { sd: 1.4, max: 8, msg: 4, pot: 0.5 };
 
   // szacowanie potencjału (zależne od koordynatora szkolenia)
   function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967295; }
