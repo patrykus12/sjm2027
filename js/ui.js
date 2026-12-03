@@ -328,9 +328,11 @@ SJM.UI = (function () {
     const draft = M.groupDraft(), nDraft = Object.keys(draft).length, over = M.draftOverLimit();
     const counts = { A: M.draftCount('A'), B: M.draftCount('B'), J: M.draftCount('J'), R: M.draftCount('R') };
     const lim = (g) => counts[g] > M.GROUP_LIMITS[g] ? `<span class="neg">${counts[g]}/${M.GROUP_LIMITS[g]}</span>` : `${counts[g]}/${M.GROUP_LIMITS[g]}`;
-    const tabs = [['all', `Wszyscy (${M.myJumpers().length})`], ['A', `Kadra A (${lim('A')})`], ['B', `Kadra B (${lim('B')})`], ['J', `Juniorzy (${lim('J')})`], ['R', `Kluby (${counts.R})`]];
+    const tabs = [['all', `Wszyscy (${M.myJumpers().length})`], ['A', `Kadra A (${lim('A')})`], ['B', `Kadra B (${lim('B')})`], ['J', `Juniorzy (${lim('J')})`], ['R', `Kluby (${counts.R})`]].filter(([k]) => k === 'all' || M.hasSquad(k) || counts[k]);
+    const size = M.fedSize(), missing = ['B', 'J'].filter((g) => !M.hasSquad(g));
     return `<h1>Kadra narodowa</h1>
       <p class="muted small">Kadra A trenuje z trenerem głównym i startuje w Pucharze Świata, kadra B – w Pucharze Kontynentalnym, juniorzy (U-20) – w FIS Cup i MŚJ. Zawodnicy klubowi rozwijają się wolniej.</p>
+      <p class="small muted">Struktura kadr zależy od liczby zawodników w federacji (teraz: <b>${size}</b>): do 10 – tylko kadra A, od ${M.SQUAD_MIN.B} – także kadra B, od ${M.SQUAD_MIN.J} – także kadra juniorów.${missing.length ? ` Nie mamy: ${missing.map((g) => `${M.SQUAD_GEN[g]} (${M.squadEligible(s.nation, g) ? '<span class="pos">możliwa do utworzenia przed sezonem – zatrudnisz trenera</span>' : `od ${M.SQUAD_MIN[g]} zawodników`})`).join(', ')}.` : ''}</p>
       ${nDraft ? `<div class="card mb row between"><div><b>Zmiany w kadrach czekają na zatwierdzenie (${nDraft})</b><div class="small ${over.length ? 'neg' : 'muted'}">${over.length ? 'Za duże kadry: ' + over.map((x) => `${x.g} ${x.n}/${x.max}`).join(', ') + ' – federacja odrzuci zgłoszenie, dopóki ich nie zmniejszysz.' : 'Wszystkie kadry mieszczą się w limitach.'} Do czasu zatwierdzenia obowiązuje dotychczasowy skład.</div></div><div class="row"><button class="btn primary" data-act="confirmgroups">✔ Potwierdź kadry</button><button class="btn" data-act="discardgroups">✖ Odrzuć zmiany</button></div></div>` : ''}
       <div class="tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? 'active' : ''}" data-act="tab" data-tab="${k}">${l}</button>`).join('')}<span style="flex:1"></span><button class="btn small" data-act="autogroups">Automatyczny podział</button></div>
       <div class="card tight scroll"><table>
@@ -339,7 +341,7 @@ SJM.UI = (function () {
         ${sortTh('squad', 'form', 'Forma', 'c')}${sortTh('squad', 'fat', 'Zmęcz.')}<th>Status</th>${sortTh('squad', 'wc', 'PŚ', 'num')}</tr>
         ${list.map((j) => `<tr>
           <td>${jl(j)} ${j.lowYears >= 1 && W.age(j) >= 22 ? `<span class="small warn" title="${j.lowYears} ${j.lowYears === 1 ? "sezon" : "sezony"} z rzędu bez regularnych startów w PŚ i LGP (mniej niż 1/3 startów). Senior, który skacze głównie w PK/FIS Cup, coraz częściej kończy karierę – licznik zeruje dopiero sezon, w którym co najmniej 1/3 jego startów to PŚ lub LGP.">⏳${j.lowYears}</span> ` : ""}${j.newcomer === s.season ? `<span class="small" title="Nowy w klubie (nabór w maju). Jeśli do końca sezonu nie wystąpi w żadnych zawodach poza mistrzostwami kraju, zrezygnuje – chyba że jest w kadrze juniorów. Trener juniorów, który prowadzi FIS Cup, sam daje nowym debiut.${M.isDebutant(j) ? ' Jeszcze bez startu.' : ' Ma już start w tym sezonie – zostaje.'}">🆕</span> ` : ''}${SJM.T.badges(j, true)}</td><td class="c">${W.age(j)}</td>
-          <td><select data-change="group" data-id="${j.id}" ${draft[j.id] ? `class="changed" title="Zmiana czeka na zatwierdzenie (obecnie: ${GROUP_NAMES[j.group || 'R']})"` : ''}>${['A', 'B', 'J', 'R'].map((g) => `<option value="${g}" ${M.draftGroupOf(j) === g ? 'selected' : ''}>${GROUP_NAMES[g]}</option>`).join('')}</select>${draft[j.id] ? ' <span class="small warn">✎</span>' : ''}</td>
+          <td><select data-change="group" data-id="${j.id}" ${draft[j.id] ? `class="changed" title="Zmiana czeka na zatwierdzenie (obecnie: ${GROUP_NAMES[j.group || 'R']})"` : ''}>${['A', 'B', 'J', 'R'].filter((g) => M.hasSquad(g) || M.draftGroupOf(j) === g).map((g) => `<option value="${g}" ${M.draftGroupOf(j) === g ? 'selected' : ''}>${GROUP_NAMES[g]}</option>`).join('')}</select>${draft[j.id] ? ' <span class="small warn">✎</span>' : ''}</td>
           <td class="c">${ovr(W.overall(j))}</td><td>${stars(M.potEstimate(j))}</td>
           ${SJM.ATTRS.map((a) => `<td class="c">${attr(j.attrs[a.key])}</td>`).join('')}
           <td class="c">${formStr(j.form)}</td><td>${bar(j.fatigue, 100, true)}</td><td>${status(j)}</td><td class="num">${s.standings.wc[j.id] || ''}</td></tr>`).join('')}
@@ -373,7 +375,7 @@ SJM.UI = (function () {
     const levelCards = levels.map((lv) => {
       const evs = wk.events.filter((e) => e.level === lv);
       const n = (noms.byLevel[lv] || []).length, q = M.quotaFor(lv, s.nation, wk);
-      const role = M.DELEGABLE[lv];
+      const role = M.DELEGABLE[lv] ? M.delegateRole(lv) : null;
       const coach = role ? s.player.staff[role] : null;
       const del = M.isDelegated(lv);
       let mode = '<div class="small muted mt">Skład ustalasz sam</div>';
@@ -590,7 +592,7 @@ SJM.UI = (function () {
     const s = st(), p = s.player;
     const roles = { A: 'coachA', B: 'coachB', J: 'coachJ' };
     const acc = M.hillAccess(s.nation);
-    const cards = ['A', 'B', 'J'].map((g) => {
+    const cards = ['A', 'B', 'J'].filter((g) => M.hasSquad(g)).map((g) => {
       const t = p.training[g];
       const coach = p.staff[roles[g]];
       const members = M.myJumpers().filter((j) => j.group === g).sort((a, b) => W.overall(b) - W.overall(a));
@@ -633,7 +635,7 @@ SJM.UI = (function () {
       : `<p class="muted small">Sztab zmienia się tylko w oknie kontraktowym po sezonie (przedłużenia, zwolnienia, oferty dla wolnych agentów). W trakcie sezonu możesz planować: obserwuj wolnych agentów i kończące się kontrakty.</p>`}
       <div class="card tight mb"><h3>Obecny sztab</h3><table>
         <tr><th>Funkcja</th><th>Osoba</th><th class="c">Jakość</th><th>Specjalność</th><th class="num">Pensja / rok</th><th class="c">Kontrakt do</th><th></th></tr>
-        ${Object.entries(SJM.STAFF_ROLES).map(([r, info]) => { const x = p.staff[r]; return `<tr><td><b>${info.name}</b><div class="small muted">${info.desc}</div></td>
+        ${Object.entries(SJM.STAFF_ROLES).map(([r, info]) => { const x = p.staff[r]; if (!x && !M.roleActive(s.nation, r)) { const g = M.SQUAD_ROLE.B === r ? 'B' : 'J'; return `<tr class="muted"><td><b>${info.name}</b><div class="small muted">${info.desc}</div></td><td colspan="6" class="small muted">Nie mamy kadry (${M.SQUAD_NAME[g]} powstaje od ${M.SQUAD_MIN[g]} zawodników w federacji – teraz ${M.fedSize()}). ${M.squadEligible(s.nation, g) ? 'Propozycja utworzenia kadry pojawi się przed sezonem.' : ''}</td></tr>`; } return `<tr><td><b>${info.name}</b><div class="small muted">${info.desc}</div></td>
           <td>${x ? `${W.flag(x.nation)} ${esc(x.first + ' ' + x.last)} <span class="muted small">(${x.age} l.)</span>${tags(x)}` : '<span class="neg">wakat</span>'}</td>
           <td class="c">${x ? staffQ(x) : ''}</td><td>${x ? spec(x) : ''}</td><td class="num">${x ? U.money(x.salary) : ''}</td>
           <td class="c">${x && x.until !== undefined ? (x.until < s.season + 1 ? '<b class="warn">' : '') + x.until + '/' + String(x.until + 1).slice(2) + (x.until < s.season + 1 ? '</b>' : '') : ''}</td>
@@ -1384,7 +1386,7 @@ SJM.UI = (function () {
       <div class="grid g3 mt">
         <div class="card"><h3>Umiejętności</h3>${attrs}<div class="small muted mt">Na mamutach: ${ovr(W.skill(j, 200))} · na normalnej: ${ovr(W.skill(j, 95))}</div>${traitsHtml(j, mine)}</div>
         <div class="card"><h3>Stan</h3><div class="kv"><span class="k">Forma</span><span>${formStr(j.form)} ${U.fmt1(j.form)}</span><span class="k">Zmęczenie</span><span>${Math.round(j.fatigue)}%</span><span class="k">Morale</span><span>${Math.round(j.morale)}</span><span class="k">Uprawnienia</span><span>${licBadges(j)}</span><span class="k">Pkt poprz. sezonu</span><span class="small">PŚ ${(j.prevPts || {}).WC || 0} · LGP ${(j.prevPts || {}).SGP || 0} · PK ${(j.prevPts || {}).COC || 0} · LPK ${(j.prevPts || {}).SCOC || 0} · FC ${(j.prevPts || {}).FIS || 0}</span><span class="k">Zdrowie</span><span>${j.injury > 0 ? `<span class="inj">kontuzja (${Math.ceil(j.injury)} tyg.)</span>` : '<span class="pos">zdrowy</span>'}</span></div>
-          ${mine ? `<div class="mt row"><label class="small">Przydział:</label><select data-change="group" data-id="${j.id}">${['A', 'B', 'J', 'R'].map((g) => `<option value="${g}" ${M.draftGroupOf(j) === g ? 'selected' : ''}>${GROUP_NAMES[g]}</option>`).join('')}</select></div>` : ''}
+          ${mine ? `<div class="mt row"><label class="small">Przydział:</label><select data-change="group" data-id="${j.id}">${['A', 'B', 'J', 'R'].filter((g) => M.hasSquad(g) || M.draftGroupOf(j) === g).map((g) => `<option value="${g}" ${M.draftGroupOf(j) === g ? 'selected' : ''}>${GROUP_NAMES[g]}</option>`).join('')}</select></div>` : ''}
           <h3 class="mt">Sezon</h3><div class="kv small"><span class="k">Starty</span><span>${j.season.starts}</span><span class="k">Pkt PŚ</span><span>${s.standings.wc[j.id] || 0}${s.standings.wc[j.id] ? ` (${M.rankOf(s.standings.wc, j.id)}.)` : ''}</span>${s.standings.sgp && s.standings.sgp[j.id] ? `<span class="k">Pkt LGP</span><span>${s.standings.sgp[j.id]} (${M.rankOf(s.standings.sgp, j.id)}.)</span>` : ''}<span class="k">Zwycięstwa / podia</span><span>${j.season.wins} / ${j.season.podiums}</span><span class="k">Najlepsze</span><span>${seasonBest || '–'}</span></div></div>
         <div class="card"><h3>Kariera</h3><div class="kv small"><span class="k">Starty w PŚ (w grze)</span><span>${c.wcStarts}</span><span class="k">Zwycięstwa PŚ</span><span>${c.wins}</span><span class="k">Podia PŚ</span><span>${c.podiums}${c.realPodiums ? ` <span class="muted small" title="Prawdziwa kariera do marca 2026: 1. / 2. / 3. miejsca">(przed grą: ${c.realPodiums.g}–${c.realPodiums.s}–${c.realPodiums.b})</span>` : ""}</span><span class="k">Najlepsze miejsce</span><span>${c.best || '–'}</span><span class="k">Medale MŚ/IO (razem)</span><span>${medalIcon(1)} ${c.medals.g} ${medalIcon(2)} ${c.medals.s} ${medalIcon(3)} ${c.medals.b}</span>${c.medalsBy ? [["OWG", "Indywidualnie – IO"], ["WCH", "Indywidualnie – MŚ"], ["SFWC", "Indywidualnie – MŚ w lotach"]].filter(([k]) => c.medalsBy[k].g + c.medalsBy[k].s + c.medalsBy[k].b).map(([k, l]) => `<span class="k">${l}</span><span>${medalIcon(1)} ${c.medalsBy[k].g} ${medalIcon(2)} ${c.medalsBy[k].s} ${medalIcon(3)} ${c.medalsBy[k].b}</span>`).join("") : ""}<span class="k">Medale MŚJ</span><span>${c.jrMedals || 0}</span>${c.u23 ? `<span class="k">Klasyfikacja U23 PŚ</span><span>${medalIcon(1)} ${c.u23.g} ${medalIcon(2)} ${c.u23.s} ${medalIcon(3)} ${c.u23.b}</span>` : ''}<span class="k">Kryształowe Kule</span><span>${c.globes}</span><span class="k">Złote Orły TCS</span><span>${c.tcs}</span></div></div>
       </div>
@@ -1422,12 +1424,13 @@ SJM.UI = (function () {
       <h2 class="mt">${esc(p.title)}</h2>
       <p style="line-height:1.6">${p.text}</p>
       <div class="decisions">${ch.map((c, i) => {
+        if (c.hidden) return "";
         const sure = [c.cost ? `koszt ${U.money(c.cost)}` : '', c.hint ? esc(c.hint) : ''].filter(Boolean).join(' · ');
         const pc = c.chance == null ? null : Math.round(c.chance * 100);
         const fac = c.factors.map((f, k) => `${esc(f.label)} ${k === 0 ? '' : f.v >= 0 ? '+' : '−'}${Math.abs(Math.round(f.v * 100))}%`);
         return `<button class="decision" data-act="decide" data-c="${i}" ${c.disabled ? 'disabled' : ''}>
         <span class="row between" style="width:100%;gap:10px"><b>${esc(c.label)}</b>${pc != null ? `<span class="odds ${pc >= 65 ? 'hi' : pc >= 40 ? 'mid' : 'lo'}" title="${fac.join('\n')}">🎲 ${pc}%</span>` : ''}</span>
-        ${sure ? `<span class="small muted">${pc != null ? 'Pewne: ' : ''}${sure}${c.disabled ? ' · <span class="neg">brak środków</span>' : ''}</span>` : c.disabled ? '<span class="small neg">brak środków</span>' : ''}
+        ${sure ? `<span class="small muted">${pc != null ? 'Pewne: ' : ''}${sure}${c.disabled ? ` · <span class="neg">${esc(c.reason || 'brak środków')}</span>` : ''}</span>` : c.disabled ? `<span class="small neg">${esc(c.reason || 'brak środków')}</span>` : ''}
         ${pc != null ? `<span class="small"><span class="pos">✔ ${esc(c.okHint || 'powodzenie')}</span><br><span class="neg">✘ ${esc(c.failHint || 'niepowodzenie')}</span></span>
         <span class="small muted odds-f">${fac.join(' · ')}</span>` : ''}</button>`;
       }).join('')}</div>

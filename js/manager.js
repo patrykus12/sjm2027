@@ -34,6 +34,8 @@ SJM.M = (function () {
       }
       SJM.CAL.dropDefunct();
     }
+    // starsze zapisy: kadry B i juniorów istnieją; zbędną kadrę gracz może rozwiązać (decyzja w wydarzeniach)
+    if (s.player && !s.player.squads) s.player.squads = { B: true, J: true };
     if (s.standings) { s.standings.sgp = s.standings.sgp || {}; s.standings.scoc = s.standings.scoc || {}; }
     // Puchar Narodów LGP (starsze zapisy): odtworzony z rozegranych konkursów LGP
     if (s.standings && !s.standings.snc) {
@@ -750,8 +752,8 @@ SJM.M = (function () {
     const counts = { A: 0, B: 0, J: 0 };
     for (const j of list) {
       if (counts.A < GROUP_LIMITS.A && W.overall(j) > 0) { j.group = 'A'; counts.A++; continue; }
-      if (isJunior(j) && counts.J < GROUP_LIMITS.J) { j.group = 'J'; counts.J++; continue; }
-      if (counts.B < GROUP_LIMITS.B) { j.group = 'B'; counts.B++; continue; }
+      if (hasSquad('J') && isJunior(j) && counts.J < GROUP_LIMITS.J) { j.group = 'J'; counts.J++; continue; }
+      if (hasSquad('B') && counts.B < GROUP_LIMITS.B) { j.group = 'B'; counts.B++; continue; }
       j.group = 'R';
     }
   }
@@ -764,8 +766,8 @@ SJM.M = (function () {
       let a = 0, b = 0, jj = 0;
       for (const j of list) {
         if (a < 7) { j.group = 'A'; a++; }
-        else if (isJunior(j) && jj < 8) { j.group = 'J'; jj++; }
-        else if (b < 8) { j.group = 'B'; b++; }
+        else if (hasSquad('J', n.code) && isJunior(j) && jj < 8) { j.group = 'J'; jj++; }
+        else if (hasSquad('B', n.code) && b < 8) { j.group = 'B'; b++; }
         else j.group = 'R';
       }
     }
@@ -784,6 +786,7 @@ SJM.M = (function () {
   function draftGroup(id, g) {
     const j = st().jumpers[id];
     if (!j) return 'Brak zawodnika';
+    if (!hasSquad(g)) return `Federacja nie ma kadry ${g === 'J' ? 'juniorów' : g} (powstaje od ${SQUAD_MIN[g]} zawodników w federacji).`;
     if (g === 'J' && !isJunior(j)) return 'Do kadry juniorów mogą należeć tylko zawodnicy U-20.';
     const d = groupDraft();
     if ((j.group || 'R') === g) delete d[id]; else d[id] = g;
@@ -798,15 +801,122 @@ SJM.M = (function () {
     if (!Object.keys(d).length) return 'Brak zmian do zatwierdzenia.';
     const over = draftOverLimit();
     if (over.length) return `Federacja odrzuciła zgłoszenie kadr: ${over.map((x) => `kadra ${x.g} ma ${x.n} zawodników (limit ${x.max})`).join(', ')}. Przesuń nadmiarowych zawodników i spróbuj ponownie.`;
+    const bad = Object.values(d).find((g) => !hasSquad(g));
+    if (bad) return `Federacja nie ma kadry ${bad === 'J' ? 'juniorów' : bad}.`;
     for (const [id, g] of Object.entries(d)) st().jumpers[id].group = g;
     st().player.groupDraft = {};
     ensureNominations();
     return null;
   }
   function discardGroups() { st().player.groupDraft = {}; }
+  // ---------- Struktura kadr wg liczebności federacji ----------
+  // do 10 zawodników: tylko kadra A; 11–20: także kadra B; powyżej 20: także kadra juniorów.
+  // Kraje SI stosują to automatycznie; gracz przed sezonem dostaje propozycję utworzenia kadry (trener może odmówić)
+  // albo – gdy zawodników ubyło – rozwiązania niepotrzebnej kadry.
+  const SQUAD_MIN = { B: 11, J: 21 };
+  const SQUAD_ROLE = { B: 'coachB', J: 'coachJ' };
+  const ROLE_SQUAD = { coachB: 'B', coachJ: 'J' };
+  const SQUAD_NAME = { B: 'kadra B', J: 'kadra juniorów' };
+  const SQUAD_ACC = { B: 'kadrę B', J: 'kadrę juniorów' }; // biernik
+  const SQUAD_GEN = { B: 'kadry B', J: 'kadry juniorów' }; // dopełniacz
+  function fedSize(code = st().nation) { return jumpersOf(code).length; }
+  function squadEligible(code, g) { return !SQUAD_MIN[g] || fedSize(code) >= SQUAD_MIN[g]; }
+  function squads() { const p = st().player; if (!p.squads) p.squads = { B: true, J: true }; return p.squads; }
+  function hasSquad(g, code = st().nation) {
+    if (!SQUAD_MIN[g]) return true;
+    return code === st().nation ? !!squads()[g] : squadEligible(code, g);
+  }
+  function roleActive(code, r) { const g = ROLE_SQUAD[r]; return !g || hasSquad(g, code); }
+  function initSquads() {
+    const s = st(), p = s.player;
+    p.squads = { B: squadEligible(s.nation, 'B'), J: squadEligible(s.nation, 'J') };
+    for (const g of ['B', 'J']) if (!p.squads[g]) p.staff[SQUAD_ROLE[g]] = null;
+    for (const n of SJM.NATIONS) {
+      const ns = s.nations[n.code];
+      if (n.code === s.nation || !ns || !ns.staff) continue;
+      for (const g of ['B', 'J']) if (!squadEligible(n.code, g)) ns.staff[SQUAD_ROLE[g]] = null;
+      W.syncAi(n.code);
+    }
+  }
+  // decyzje do podjęcia: utworzenie kadry (tylko przed sezonem, czyli w części letniej) albo rozwiązanie zbędnej
+  function squadOffers(phase) {
+    const s = st(), p = s.player, out = [];
+    if (!p || s.staffWindow) return out;
+    for (const g of ['B', 'J']) {
+      const on = hasSquad(g), ok = squadEligible(s.nation, g);
+      if (!on && ok && phase === 'summer' && (p.squadSkip || {})[g] !== s.season) out.push({ id: 'squad_create', g });
+      if (on && !ok && (p.squadKeep || {})[g] !== s.season) out.push({ id: 'squad_disband', g });
+    }
+    return out;
+  }
+  function squadAsk(x, role) { const s = st(); return Math.round(salaryFor(role, x.quality) * (x.nation === s.nation ? localPay(s.nation) : 1) * (x.greed || 1) / 1000) * 1000; }
+  // kandydaci: najlepszy wolny trener, najlepszy mieszczący się w budżecie płacowym, najtańszy
+  function squadCandidates(g) {
+    const s = st(), role = SQUAD_ROLE[g];
+    const pool = s.staffMarket.filter((x) => isCoach(x.role) && !(x.blocked || []).includes(s.nation));
+    const room = payrollRoom();
+    const chance = (x) => U.clamp(squadHireOdds(x, g).reduce((a, f) => a + f[1], 0), 0.05, 0.95);
+    const byQ = pool.filter((x) => squadAsk(x, role) <= room).sort((a, b) => b.quality - a.quality);
+    const out = [];
+    const add = (x) => { if (x && !out.includes(x.id) && out.length < 3) out.push(x.id); };
+    add(byQ.find((x) => chance(x) >= 0.45)); // najlepszy realny do pozyskania
+    add(byQ.find((x) => chance(x) >= 0.15 && !out.includes(x.id))); // ambitna próba
+    add(byQ.slice().sort((a, b) => squadAsk(a, role) - squadAsk(b, role))[0]); // najtańszy
+    byQ.filter((x) => chance(x) >= 0.15).forEach(add);
+    if (!out.length) pool.slice().sort((a, b) => b.quality - a.quality).forEach(add); // nikt nie mieści się w budżecie – pokaż (zablokowanych) najlepszych
+    return out;
+  }
+  // czynniki szansy, że wolny trener przyjmie propozycję
+  function squadHireOdds(x, g) {
+    const s = st(), pr = Math.round(prestige(s.nation));
+    const f = [['Szansa bazowa', 0.7], [`Prestiż naszej kadry (${pr})`, (pr - 50) / 250]];
+    const amb = ambition(x, s.nation);
+    if (amb > 0) f.push([`Ambicje trenera (jakość ${x.quality})`, -amb * 0.12]);
+    if (x.nation === s.nation) f.push(['Trener z naszego kraju', 0.12]);
+    if (g === 'J' && x.age < 36) f.push(['Młody trener – chętnie pracuje z juniorami', 0.08]);
+    return f;
+  }
+  function createSquad(g, id) {
+    const s = st(), p = s.player, role = SQUAD_ROLE[g];
+    const i = s.staffMarket.findIndex((x) => x.id === id);
+    if (i < 0) return 'Trener nie jest już dostępny.';
+    const x = s.staffMarket.splice(i, 1)[0];
+    x.role = role; x.salary = squadAsk(x, role); x.since = s.season; x.until = s.season + 1; x.interim = false;
+    p.staff[role] = x;
+    squads()[g] = true;
+    // do nowej kadry trafiają najlepsi zawodnicy klubowi (do juniorów – tylko U-20)
+    const moved = myJumpers().filter((j) => (j.group || 'R') === 'R' && (g !== 'J' || isJunior(j)) && W.overall(j) > 0)
+      .sort((a, b) => W.overall(b) - W.overall(a)).slice(0, GROUP_LIMITS[g]);
+    moved.forEach((j) => (j.group = g));
+    staffLog(s.nation, `Utworzono ${SQUAD_ACC[g]}. ${RN(role)}: ${staffName(x)}.`);
+    ensureNominations();
+    return `${staffName(x)} (jakość ${x.quality}, ${U.money(x.salary)} rocznie, kontrakt do ${x.until}/${String(x.until + 1).slice(2)}) obejmuje nową ${SQUAD_ACC[g]}.${moved.length ? ` Z klubów dołączyli: ${moved.map((j) => W.fullName(j)).join(', ')}.` : ''} Skład zmienisz w zakładce Kadra.`;
+  }
+  function squadRefused(id) {
+    const s = st(), x = s.staffMarket.find((y) => y.id === id);
+    if (x) x.blocked = (x.blocked || []).concat(s.nation);
+    return x ? `${staffName(x)} odrzucił propozycję – nie chce z nami rozmawiać do najbliższego okna kontraktowego. Możesz spróbować z innym trenerem.` : '';
+  }
+  function squadSeverance(g) { const x = st().player.staff[SQUAD_ROLE[g]]; return x && !x.interim ? Math.round(x.salary * 0.25 / 1000) * 1000 : 0; }
+  function disbandSquad(g) {
+    const s = st(), p = s.player, role = SQUAD_ROLE[g], x = p.staff[role];
+    if (x) { p.staff[role] = null; if (!x.interim) toPool(x, s.nation); }
+    squads()[g] = false;
+    const moved = myJumpers().filter((j) => j.group === g);
+    moved.forEach((j) => (j.group = 'R'));
+    const d = p.groupDraft || {};
+    for (const id of Object.keys(d)) if (d[id] === g) delete d[id];
+    staffLog(s.nation, `Rozwiązano ${SQUAD_ACC[g]}${x ? ` (${staffName(x)} odchodzi)` : ''}.`);
+    ensureNominations();
+    return `${SQUAD_NAME[g][0].toUpperCase() + SQUAD_NAME[g].slice(1)} rozwiązana.${x ? ` ${staffName(x)} odchodzi z federacji.` : ''}${moved.length ? ` Zawodnicy (${moved.length}) wracają do klubów – najlepszych możesz przenieść do kadry A.` : ''}`;
+  }
+  function keepSquad(g) { const p = st().player; p.squadKeep = p.squadKeep || {}; p.squadKeep[g] = st().season; }
+  function skipSquad(g) { const p = st().player; p.squadSkip = p.squadSkip || {}; p.squadSkip[g] = st().season; }
+
   function setGroup(id, g) {
     const j = st().jumpers[id];
     if (!j) return 'Brak zawodnika';
+    if (!hasSquad(g)) return `Federacja nie ma kadry ${g === 'J' ? 'juniorów' : g} (powstaje od ${SQUAD_MIN[g]} zawodników w federacji).`;
     if (g !== 'R' && GROUP_LIMITS[g] && groupCount(g) >= GROUP_LIMITS[g] && j.group !== g) return `Kadra ${g} jest pełna (limit ${GROUP_LIMITS[g]}).`;
     if (g === 'J' && !isJunior(j)) return 'Do kadry juniorów mogą należeć tylko zawodnicy U-20.';
     j.group = g;
@@ -877,6 +987,8 @@ SJM.M = (function () {
     for (const [lv, on] of Object.entries(DELEGATE_DEFAULT)) if (p.delegate[lv] === undefined) p.delegate[lv] = on;
     return p.delegate;
   }
+  // bez kadry B / juniorów jej zawody obsługuje trener główny
+  function delegateRole(lv) { const r = DELEGABLE[lv]; return r && !roleActive(st().nation, r) ? 'coachA' : r; }
   function isDelegated(lv) { return !!DELEGABLE[lv] && !!delegation()[lv]; }
   function setDelegated(lv, on) { if (!DELEGABLE[lv]) return; delegation()[lv] = !!on; const n = ensureNominations(); if (on) n.byLevel[lv] = []; }
   // wynik z poprzedniego tygodnia z zawodami, np. „PŚ 3 · 12”, „PK kw.”, „trening w domu”, „brak startu”
@@ -941,11 +1053,11 @@ SJM.M = (function () {
   function coachPick(lv, week, used) {
     const s = st();
     const q = coachLimit(lv, quotaFor(lv, s.nation, week), week);
-    const staff = s.player.staff[DELEGABLE[lv]];
+    const staff = s.player.staff[delegateRole(lv)];
     const cq = staff ? staff.quality : 25;
     const pref = { SGP: ['A', 'B', 'R', 'J'], COC: ['B', 'A', 'R', 'J'], SCOC: ['B', 'A', 'R', 'J'], FIS: ['J', 'R', 'B', 'A'], WJC: ['J', 'R', 'B', 'A'], NAT: ['A', 'B', 'J', 'R'] }[lv];
     // trener juniorów nie sięga po kadrę A do FIS Cup (latem i zimą tak samo)
-    const allowed = { FIS: ["J", "R", "B"] }[lv];
+    const allowed = hasSquad('J') ? { FIS: ["J", "R", "B"] }[lv] : null; // bez kadry juniorów na FIS Cup jeżdżą też zawodnicy kadry A
     const cands = myJumpers().filter((j) => !used.has(j.id) && eligible(j, lv) && jumperStatus(j) !== "train" && (!allowed || allowed.includes(j.group || "R")));
     const score = (j) => {
       const g = pref.indexOf(j.group || 'R');
@@ -2078,7 +2190,7 @@ SJM.M = (function () {
     return Math.min(0.9, 0.1 * Math.pow(1.32, a - 60));
   }
   function staffOf(code) { const s = st(); return code === s.nation ? s.player.staff : s.nations[code].staff; }
-  function vacancies(code) { const staff = staffOf(code) || {}; return ROLE_ORDER.filter((r) => !staff[r]); }
+  function vacancies(code) { const staff = staffOf(code) || {}; return ROLE_ORDER.filter((r) => !staff[r] && roleActive(code, r)); }
 
   // ----- wartość rynkowa i atrakcyjność ofert -----
   function salaryFor(role, q) { return SJM.STAFF_ROLES[role].base * (0.35 + Math.pow(q / 70, 2.2)); }
@@ -2177,6 +2289,8 @@ SJM.M = (function () {
       for (const r of ROLE_ORDER) {
         const x = ns.staff[r];
         if (!x) continue;
+        // za mało zawodników na kadrę B / juniorską: federacja ją rozwiązuje, trener trafia na rynek
+        if (!roleActive(n.code, r)) { ns.staff[r] = null; toPool(x, n.code); staffLog(n.code, `Rozwiązano ${SQUAD_ACC[ROLE_SQUAD[r]]} – ${staffName(x)} odchodzi.`, s.season - 1); continue; }
         x.age++;
         developStaff(x, n.code);
         let out = null;
@@ -2264,6 +2378,7 @@ SJM.M = (function () {
     const s = st(), p = s.player, w = s.staffWindow, out = [];
     if (!w) return out;
     for (const to of COACH_ROLES) {
+      if (!roleActive(s.nation, to)) continue;
       const cur = p.staff[to];
       const pending = cur && w.phase === 'renew' && w.renew.find((e) => e.role === to && e.id === cur.id && !e.result);
       if (cur && !pending && !cur.interim) continue;
@@ -2311,8 +2426,8 @@ SJM.M = (function () {
   // wybiera jednego kandydata (najpierw SI, potem my), a potem rozstrzygani są kolejni kandydaci od najlepszego
   const curRole = () => ROLE_ORDER[st().staffWindow.roleIdx];
   // czy bierzemy udział w naborze na funkcję (wakat i brak pasa)
-  function meInRole(r) { const s = st(); return !s.player.staff[r] && !s.staffWindow.passed[r]; }
-  function aiInRole(r) { return SJM.NATIONS.some((n) => n.code !== st().nation && !staffOf(n.code)[r]); }
+  function meInRole(r) { const s = st(); return roleActive(s.nation, r) && !s.player.staff[r] && !s.staffWindow.passed[r]; }
+  function aiInRole(r) { return SJM.NATIONS.some((n) => n.code !== st().nation && roleActive(n.code, r) && !staffOf(n.code)[r]); }
   function startDraft() {
     const w = st().staffWindow;
     w.phase = 'draft';
@@ -2344,12 +2459,12 @@ SJM.M = (function () {
     relabelCoaches(r);
     supplyMarket(r);
     // kraje AI bez oferty: każdy z wakatem wybiera jednego kandydata
-    for (const n of SJM.NATIONS) if (n.code !== s.nation && !staffOf(n.code)[r] && !w.intents[n.code]) aiPick(n, r);
+    for (const n of SJM.NATIONS) if (n.code !== s.nation && roleActive(n.code, r) && !staffOf(n.code)[r] && !w.intents[n.code]) aiPick(n, r);
   }
   // zapotrzebowanie przewyższa podaż → na rynek trafiają nowi, młodzi sztabowcy
   function supplyMarket(r) {
     const s = st();
-    const demand = SJM.NATIONS.filter((n) => !staffOf(n.code)[r]).length;
+    const demand = SJM.NATIONS.filter((n) => roleActive(n.code, r) && !staffOf(n.code)[r]).length;
     for (let i = s.staffMarket.filter((x) => x.role === r).length; i < demand + 1; i++) s.staffMarket.push(emergencyStaff(r, U.randInt(38, 55)));
   }
   // kraj AI wybiera kandydata – najlepszego, po którego realnie może sięgnąć (także takiego, o którego już ktoś walczy)
@@ -3088,6 +3203,7 @@ SJM.M = (function () {
     lastWeekendNote, autoGroups, setGroup, groupCount, GROUP_LIMITS, groupDraft, draftGroupOf, draftCount, draftGroup, draftOverLimit, confirmGroups, discardGroups, ensureNominations, nominationLevelOf, setNomination,
     playWeek, annualCosts, annualIncome, popBase, SQUAD_STIPEND, buildHill, hillSites, nextHillCity, randomHillCity, modernize, modernCost, HILL_WEAR, hostingAtRisk, isDebutant, addIgelit, addLights, demolish, upgradeFacility, facilityCost,
     payrollRoom, payrollCap, payrollFrozen, coachLimit, coachMoves, promoteCoach, isCoach, teamChangeInfo, setTeamChange, wjcReserve, joinNation, HOST_REQ, HOMOL, HOMOL_ORDER, LEVEL_CLASS, homolClass, homolMeets, homolBest, homolCost, homologate, canHost, bid, unbid, MAX_CYCLE_BIDS, hire, fire, renewOffer, finishRenewals, staffBid, skipRound, passRole, finishWindow, ROLE_ORDER, staffAsk, staffProspect, interimStaff, rivalsFor, freeFor, vacancies, prestige, expectationText, startSeason, endSeason, ncOrder, rankOf, potEstimate,
+    SQUAD_MIN, SQUAD_ROLE, SQUAD_NAME, SQUAD_ACC, SQUAD_GEN, fedSize, squadEligible, hasSquad, roleActive, initSquads, squadOffers, squadAsk, squadCandidates, squadHireOdds, createSquad, squadRefused, squadSeverance, disbandSquad, keepSquad, skipSquad, delegateRole,
     hillAccess, JUNIOR_MAX_AGE, u23Standings, u23Eligible, u23MinBorn, U23_AGE, hillProjectBusy, hostNationOf, teamFor, CUP_KEY,
   };
 })();

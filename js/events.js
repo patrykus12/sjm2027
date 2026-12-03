@@ -86,7 +86,7 @@ SJM.EV = (function () {
   function outcome(c, ctx, forced) {
     const o = oddsOf(c, ctx);
     const cost = c.cost ? c.cost(ctx) : 0;
-    if (cost > 0 && c.pay !== false) money(-cost, c.pay || c.t);
+    if (cost > 0 && c.pay !== false) money(-cost, c.pay || val(c.t, ctx));
     const parts = [];
     if (c.now) parts.push(c.now(ctx));
     let success = null;
@@ -1350,6 +1350,39 @@ SJM.EV = (function () {
         { t: 'Skromne obchody', odds: () => [B(0.5)], ok: { hint: 'zarząd +1', fx: () => { board(1); return 'Skromnie, ale z klasą.'; } }, fail: { hint: 'zarząd −2', fx: () => { board(-2); return 'Prezes uważa, że jubileusz potraktowano po macoszemu.'; } } },
       ],
     },
+
+    // ===================== STRUKTURA KADR (wywoływane przez M.squadOffers) =====================
+    {
+      id: 'squad_create', cat: 'sztab', w: 0, followup: true,
+      when: (c) => (M.squadOffers('summer').some((o) => o.id === 'squad_create' && o.g === c.g) ? { g: c.g, cands: M.squadCandidates(c.g) } : null),
+      title: (c) => `Możemy utworzyć ${M.SQUAD_ACC[c.g]}`,
+      text: (c) => `Federacja liczy już ${M.fedSize()} zawodników (${M.SQUAD_NAME[c.g]} powstaje od ${M.SQUAD_MIN[c.g]}). Zarząd zgadza się na jej utworzenie przed sezonem – potrzebny jest trener. Wolni trenerzy mogą jednak odmówić: liczy się prestiż naszej kadry i ich ambicje. ${c.cands.length ? '' : '<b>Na rynku nie ma teraz wolnych trenerów.</b>'}`,
+      choices: [0, 1, 2].map((i) => {
+        const cand = (c) => { const id = c.cands[i]; return st().staffMarket.find((x) => x.id === id && !(x.blocked || []).includes(st().nation)); };
+        const ask = (c) => M.squadAsk(cand(c), M.SQUAD_ROLE[c.g]);
+        return {
+          t: (c) => { const x = cand(c); return `Zatrudnić: ${sName(x)} (${natName(x.nation)}, ${x.age} l., jakość ${x.quality})`; },
+          hidden: (c) => !cand(c),
+          blocked: (c) => (ask(c) > M.payrollRoom() ? `brak miejsca w budżecie płacowym sztabu (wolne ${k(Math.max(0, M.payrollRoom()))})` : null),
+          hint: (c) => `pensja ${k(ask(c))} rocznie, kontrakt na 2 sezony`,
+          odds: (c) => M.squadHireOdds(cand(c), c.g),
+          ok: { hint: (c) => `zgadza się – powstaje ${M.SQUAD_NAME[c.g]}`, fx: (c) => M.createSquad(c.g, cand(c).id) },
+          fail: { hint: 'odmawia – możesz spróbować z innym trenerem', fx: (c) => M.squadRefused(cand(c).id) },
+        };
+      }).concat([
+        { t: 'Nie tworzyć kadry w tym sezonie', hint: 'propozycja wróci przed kolejnym sezonem', fx: (c) => { M.skipSquad(c.g); return 'Na razie zostajemy przy obecnej strukturze kadr.'; } },
+      ]),
+    },
+    {
+      id: 'squad_disband', cat: 'sztab', w: 0, followup: true,
+      when: (c) => (M.squadOffers('season').some((o) => o.id === 'squad_disband' && o.g === c.g) ? { g: c.g } : null),
+      title: (c) => `Czy ${M.SQUAD_NAME[c.g]} jest nam potrzebna?`,
+      text: (c) => { const x = P().staff[M.SQUAD_ROLE[c.g]]; const n = M.myJumpers().filter((j) => j.group === c.g).length; return `Federacja liczy tylko ${M.fedSize()} zawodników – ${c.g === 'B' ? 'do 10 zawodników wystarczy sama kadra A' : 'do 20 zawodników wystarczą kadry A i B'}. W kadrze jest ${n} zaw.${x ? `, a trener ${sName(x)} kosztuje ${k(x.salary)} rocznie` : ''}.`; },
+      choices: [
+        { t: 'Rozwiązać kadrę', hint: 'trener odchodzi, zawodnicy wracają do klubów', cost: (c) => M.squadSeverance(c.g), pay: 'Odprawa trenera po rozwiązaniu kadry', fx: (c) => M.disbandSquad(c.g) },
+        { t: 'Utrzymać kadrę w tym sezonie', hint: 'pytanie wróci w kolejnym sezonie', fx: (c) => { M.keepSquad(c.g); return 'Kadra działa dalej.'; } },
+      ],
+    },
   ];
   // wyniki z poprzedniego tygodnia (dla wydarzeń reagujących)
   function prevResults() {
@@ -1408,6 +1441,12 @@ SJM.EV = (function () {
       const ctx = t.when ? t.when(q.ctx) : q.ctx;
       if (ctx) trigger(t, ctx);
     }
+    // struktura kadr (utworzenie / rozwiązanie kadry B lub juniorów) – zawsze, niezależnie od częstotliwości wydarzeń
+    for (const o of M.squadOffers(phase)) {
+      if (d.pending.some((p) => p.id === o.id && p.ctx.g === o.g)) continue;
+      const t = byId[o.id], ctx = t.when({ g: o.g });
+      if (ctx) trigger(t, ctx);
+    }
     if (d.pending.length >= MAX_PENDING) return;
     const freq = { low: 0.5, normal: 1, high: 1.6, off: 0 }[(s.settings && s.settings.eventFreq) || "normal"];
     if (!freq) return;
@@ -1418,6 +1457,9 @@ SJM.EV = (function () {
 
   function valid(p) {
     if (!byId[p.id]) return false;
+    // decyzje o strukturze kadr znikają, gdy przestały być aktualne (np. zaczął się sezon)
+    const wk = st().calendar && st().calendar.weeks[st().week];
+    if (p.id.startsWith('squad_') && !M.squadOffers(wk && wk.summer ? 'summer' : 'season').some((o) => o.id === p.id && o.g === p.ctx.g)) return false;
     for (const key of ['jid', 'a', 'b']) if (p.ctx[key] && !J(p.ctx[key])) return false;
     if (p.ctx.jid && J(p.ctx.jid).nation !== st().nation) return false;
     if (p.ctx.hid && !hill(p.ctx.hid)) return false;
@@ -1429,16 +1471,21 @@ SJM.EV = (function () {
     d.pending = d.pending.filter(valid);
     return d.pending;
   }
+  // pola decyzji mogą zależeć od kontekstu (np. nazwisko kandydata)
+  const val = (v, ctx) => (typeof v === 'function' ? v(ctx) : v);
   function choicesOf(p) {
     const t = byId[p.id];
     return t.choices.map((c) => {
+      const hidden = !!(c.hidden && c.hidden(p.ctx));
+      if (hidden) return { label: '', hint: '', cost: 0, disabled: true, hidden: true, chance: null, factors: [], okHint: '', failHint: '' };
       const cost = c.cost ? c.cost(p.ctx) : 0;
+      const block = c.blocked ? c.blocked(p.ctx) : null;
       let o = null;
       try { o = oddsOf(c, p.ctx); } catch (e) { console.error(e); }
       return {
-        label: c.t, hint: c.hint || '', cost, disabled: cost > 0 && P().budget < cost,
+        label: val(c.t, p.ctx), hint: val(c.hint, p.ctx) || '', cost, disabled: !!block || (cost > 0 && P().budget < cost), reason: block || '',
         chance: o ? o.p : null, factors: o ? o.factors : [],
-        okHint: c.ok ? c.ok.hint : '', failHint: c.fail ? c.fail.hint : '',
+        okHint: c.ok ? val(c.ok.hint, p.ctx) : '', failHint: c.fail ? val(c.fail.hint, p.ctx) : '',
       };
     });
   }
@@ -1448,14 +1495,18 @@ SJM.EV = (function () {
     if (!p) return null;
     const t = byId[p.id];
     const c = t.choices[choiceIdx];
+    if (!c || (c.hidden && c.hidden(p.ctx))) return { error: 'Ta opcja nie jest już dostępna.' };
+    const block = c.blocked ? c.blocked(p.ctx) : null;
+    if (block) return { error: block };
     const cost = c.cost ? c.cost(p.ctx) : 0;
     if (cost > 0 && P().budget < cost) return { error: 'Brak środków na tę decyzję.' };
+    const label = val(c.t, p.ctx);
     let r;
     try { r = outcome(c, p.ctx); } catch (e) { console.error(e); r = { text: 'Decyzja została podjęta.', p: null }; }
     const res = rollLine(r) + r.text;
     cleanupNominations();
     d.pending = d.pending.filter((x) => x !== p);
-    M.news(p.title, `${p.text}<br><br><b>Decyzja:</b> ${c.t}<br>${res}`, 'event');
+    M.news(p.title, `${p.text}<br><br><b>Decyzja:</b> ${label}<br>${res}`, 'event');
     return { text: res, chance: r.p, success: r.success };
   }
 

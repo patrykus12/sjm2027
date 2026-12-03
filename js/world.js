@@ -468,6 +468,7 @@ SJM.W = (function () {
     for (const n of SJM.NATIONS) st.nations[n.code].cap = Math.max(n.depth, Object.values(st.jumpers).filter((j) => j.nation === n.code).length);
 
     // przydział do grup gracza
+    SJM.M.initSquads();
     SJM.M.autoGroups();
     // małe federacje nie utrzymają pełnego sztabu: najmniej ważne stanowiska startują nieobsadzone (pensje ≤ limit płac zarządu)
     {
