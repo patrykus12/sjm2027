@@ -575,6 +575,11 @@ SJM.M = (function () {
   function hasNationalGroup(ev, nat) {
     return (ev.level === 'WC' || ev.level === 'SGP') && ev.format === 'ind' && nationalGroupEvents(ev.level, nat).has(ev.id);
   }
+  // wszystkie zawody danego cyklu w tym tygodniu odbywają się w kraju nat (brak kosztów wyjazdu)
+  function homeLevel(level, nat, week) {
+    const evs = week.events.filter((e) => e.level === level);
+    return evs.length > 0 && evs.every((e) => hostNationOf(e.hill) === nat);
+  }
   // dodatek gospodarza w weekendzie (PŚ/LGP: tylko gdy w którymś konkursie weekendu przysługuje grupa krajowa)
   function hostBonusIn(level, nat, week) {
     if (level === 'WC' || level === 'SGP') { const ng = nationalGroupEvents(level, nat); return week.events.some((e) => ng.has(e.id)); }
@@ -904,16 +909,21 @@ SJM.M = (function () {
   }
 
   // trener kadry wybiera skład spośród dostępnych zawodników (im lepszy trener, tym trafniej)
-  // w deficycie trenerzy delegowanych cykli wysyłają mniejsze ekipy (koszty wyjazdów)
+  // w deficycie trenerzy delegowanych cykli wysyłają mniejsze ekipy (koszty wyjazdów);
+  // zawody u siebie nic nie kosztują, więc wtedy trener wysyła pełną pulę
   const COACH_SAVING = { COC: 5, SCOC: 4, FIS: 4 };
-  function coachLimit(lv, q) { return st().player.budget < 0 && COACH_SAVING[lv] ? Math.min(q, COACH_SAVING[lv]) : q; }
+  function coachLimit(lv, q, week) {
+    const s = st();
+    if (s.player.budget >= 0 || !COACH_SAVING[lv] || (week && homeLevel(lv, s.nation, week))) return q;
+    return Math.min(q, COACH_SAVING[lv]);
+  }
   // nowy z majowego naboru bez startu w tym sezonie: trener juniorów daje mu debiut w FIS Cup
   // (inaczej po sezonie zrezygnowałby – kraje AI nie tracą w ten sposób narybku)
   const DEBUT_BONUS = 30;
   function isDebutant(j) { return j.newcomer === st().season && !(j.season && j.season.cupStarts > 0); }
   function coachPick(lv, week, used) {
     const s = st();
-    const q = coachLimit(lv, quotaFor(lv, s.nation, week));
+    const q = coachLimit(lv, quotaFor(lv, s.nation, week), week);
     const staff = s.player.staff[DELEGABLE[lv]];
     const cq = staff ? staff.quality : 25;
     const pref = { SGP: ['A', 'B', 'R', 'J'], COC: ['B', 'A', 'R', 'J'], SCOC: ['B', 'A', 'R', 'J'], FIS: ['J', 'R', 'B', 'A'], WJC: ['J', 'R', 'B', 'A'], NAT: ['A', 'B', 'J', 'R'] }[lv];
@@ -1062,7 +1072,7 @@ SJM.M = (function () {
 
       // koszty wyjazdów gracza
       let travel = 0;
-      for (const [lv, ids] of Object.entries(noms[s.nation])) travel += ids.length * SJM.LEVELS[lv].travel * costScale();
+      for (const [lv, ids] of Object.entries(noms[s.nation])) if (!homeLevel(lv, s.nation, week)) travel += ids.length * SJM.LEVELS[lv].travel * costScale();
       if (travel) ledger('travel', -travel, 'Wyjazdy na zawody (' + week.label + ')');
 
       // silny wiatr w dniu zawodów: PK / FIS Cup odwołany (wiadomo dopiero na miejscu – ekipy już dojechały)

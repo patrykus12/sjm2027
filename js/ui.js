@@ -498,7 +498,7 @@ SJM.UI = (function () {
         ${2 - ng.used - ng.cur > 0 ? `<div class="muted">Pozostałe ${2 - ng.used - ng.cur} – na pierwszy konkurs kolejnego weekendu u siebie.</div>` : ''}</div>`;
     }
     // deficyt: trener delegowanego cyklu wysyła mniejszą ekipę
-    const ql = M.quotaFor(lv, s.nation, wk), cl = M.coachLimit(lv, ql);
+    const ql = M.quotaFor(lv, s.nation, wk), cl = M.coachLimit(lv, ql, wk);
     const save = M.isDelegated(lv) && cl < ql ? ` · <span class="warn">deficyt – trener wyśle maks. ${cl}</span>` : '';
     // weekend z konkursem drużynowym podnosi kwotę do 4
     const team = (lv === 'WC' || lv === 'SGP') && M.quotaFor(lv, s.nation, wk) > q.WC + (host ? M.HOST_BONUS[lv] : 0) ? ` · <span class="pos">konkurs drużynowy – można zgłosić 4</span>` : '';
