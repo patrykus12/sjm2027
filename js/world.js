@@ -67,6 +67,11 @@ SJM.W = (function () {
     const pool = nationData(nat).names;
     return { first: U.pick(SJM.FIRST[pool]), last: U.pick(SJM.LAST[pool]) };
   }
+  // sztabowcy: imię i nazwisko z puli kraju pochodzenia (jak skoczkowie)
+  function staffName(nat) {
+    const nd = nat && nationData(nat);
+    return nd && SJM.FIRST[nd.names] && SJM.LAST[nd.names] ? genName(nat) : { first: U.pick(SJM.STAFF_FIRST), last: U.pick(SJM.STAFF_LAST) };
+  }
 
   function genJumper(nat, ageY, potMean, potSd = 8) {
     const st = SJM.state;
@@ -229,10 +234,12 @@ SJM.W = (function () {
     const q = U.clamp(Math.round(U.gauss(qMean, sd)), 15, 98);
     const base = SJM.STAFF_ROLES[role].base;
     const salary = Math.round(base * (0.35 + Math.pow(q / 70, 2.2)) / 1000) * 1000;
+    const nation = nat || U.pick(SJM.NATIONS.slice(0, 14)).code;
+    const nm = staffName(nation);
     return {
       id: U.uid('s'), role, quality: q, salary,
-      first: U.pick(SJM.STAFF_FIRST), last: U.pick(SJM.STAFF_LAST),
-      nation: nat || U.pick(SJM.NATIONS.slice(0, 14)).code,
+      first: nm.first, last: nm.last,
+      nation,
       age: U.randInt(32, 64),
       // specjalność trenera
       spec: role.startsWith('coach') ? U.pick(['takeoff', 'flight', 'inrun', 'landing', 'power', 'mental']) : null,
@@ -463,6 +470,7 @@ SJM.W = (function () {
     }
     for (const n of SJM.NATIONS) if (n.code !== nationCode) { st.nations[n.code].staff = genAiStaff(n.code); syncAi(n.code); }
     st.staffMarket = genStaffMarket();
+    st.staffNamesByNation = true; // nazwiska sztabowców od razu z pul krajowych (migracja starszych zapisów niepotrzebna)
 
     // limit liczebności kadr (prawdziwa baza może przekraczać typową liczebność)
     for (const n of SJM.NATIONS) st.nations[n.code].cap = Math.max(n.depth, Object.values(st.jumpers).filter((j) => j.nation === n.code).length);
@@ -490,5 +498,5 @@ SJM.W = (function () {
   function resetNameIdx() { PODIUM_IDX = null; MEDAL_IDX = null; }
   function flag(code) { const n = nationData(code); return n ? '<span class="fl fl-' + code + '" title="' + n.name + '"></span>' : ''; }
 
-  return { nationData, syncNations, aiProfile, getHill, hillType, startHomol, maturity, age, skill, overall, genJumper, genStaff, genStaffMarket, exJumperStaff, genAiStaff, syncAi, aiBase, staffNat, initNation, realRating, profile, equipBonus, newGame, fullName, flag, blankSeasonStats, normName, realPodiums, resetNameIdx };
+  return { nationData, syncNations, aiProfile, getHill, hillType, startHomol, maturity, age, skill, overall, genJumper, genStaff, genStaffMarket, staffName, genName, exJumperStaff, genAiStaff, syncAi, aiBase, staffNat, initNation, realRating, profile, equipBonus, newGame, fullName, flag, blankSeasonStats, normName, realPodiums, resetNameIdx };
 })();

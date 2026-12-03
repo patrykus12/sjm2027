@@ -34,6 +34,13 @@ SJM.M = (function () {
       }
       SJM.CAL.dropDefunct();
     }
+    // starsze zapisy: wygenerowani sztabowcy mieli nazwiska ze wspólnej puli (np. „Lepistö” w każdym kraju) –
+    // jednorazowo dostają imię i nazwisko z puli kraju pochodzenia (prawdziwi trenerzy i byli skoczkowie bez zmian)
+    if (s.player && !s.staffNamesByNation) {
+      s.staffNamesByNation = true;
+      const all = [...Object.values(s.player.staff || {}), ...(s.staffMarket || []), ...Object.values(s.nations || {}).flatMap((n) => Object.values(n.staff || {}))];
+      for (const x of all) if (x && !x.real && !x.exJumper) { const nm = W.staffName(x.nation); x.first = nm.first; x.last = nm.last; }
+    }
     // starsze zapisy: kadry B i juniorów istnieją; zbędną kadrę gracz może rozwiązać (decyzja w wydarzeniach)
     if (s.player && !s.player.squads) s.player.squads = { B: true, J: true };
     if (s.standings) { s.standings.sgp = s.standings.sgp || {}; s.standings.scoc = s.standings.scoc || {}; }
