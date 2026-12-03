@@ -1,2 +1,2 @@
 // numer wersji gry (rrmmddggmm) - nadpisuje go launcher/release.ps1 przy kazdym wydaniu
-window.SJM_VERSION = '2612031108';
+window.SJM_VERSION = '2612031116';
