@@ -430,7 +430,7 @@ SJM.LIVE = (function () {
       const lead = rows[0] ? (L.res.type === 'team' ? `${W.flag(rows[0][0])} ${W.nationData(rows[0][0]).name}` : s.jumpers[rows[0][0]] ? `${W.flag(s.jumpers[rows[0][0]].nation)} ${U.esc(W.fullName(s.jumpers[rows[0][0]]))}` : '?') : '–';
       card.innerHTML = `<div class="muted small">${doneLbl.toUpperCase()}</div><div class="nm">Prowadzi: ${lead}</div>
         <div class="small mt">${mine.length ? 'Nasi: ' + mine.map(([k, r]) => `<b>${r}.</b> ${L.res.type === 'team' ? '' : U.esc(W.fullName(s.jumpers[k]))}`).join(' · ') : '<span class="muted">Brak naszych w stawce.</span>'}</div>
-        ${!nextFr.team && s.jumpers[nextFr.jump.id] ? `<div class="small mt">${nextFr.round === 1 ? '1. serię' : nextFr.round + '. serię'} otworzy: ${bibTag(nextFr)}${W.flag(s.jumpers[nextFr.jump.id].nation)} ${U.esc(W.fullName(s.jumpers[nextFr.jump.id]))}</div>` : ''}
+        ${!nextFr.team && s.jumpers[nextFr.jump.id] ? `<div class="small mt">${nextFr.round}. serię otworzy: ${bibTag(nextFr)}${W.flag(s.jumpers[nextFr.jump.id].nation)} ${U.esc(W.fullName(s.jumpers[nextFr.jump.id]))}</div>` : ''}
         <div class="row mt"><button class="btn primary" id="lv-cont">▶ ${nextLbl}</button></div>`;
       document.getElementById('lv-cont').onclick = () => resume();
     }
@@ -590,7 +590,7 @@ SJM.LIVE = (function () {
   function nextLine() {
     const s = SJM.state, cur = L.frames[L.i], nx = L.frames[L.i + 1];
     if (!nx) return '<div class="small muted mt">Następny: — (ostatni skok)</div>';
-    if (cur && nx.round !== cur.round) return `<div class="small muted mt">Następny: — koniec ${cur.round === 0 ? 'kwalifikacji' : cur.round + '. serii'}</div>`;
+    if (cur && nx.round !== cur.round) return cur.round === 0 ? '<div class="small muted mt">Następny: — koniec kwalifikacji</div>' : `<div class="small muted mt">Następny: — koniec ${cur.round}. serii</div>`;
     const jp = s.jumpers[nx.jump.id];
     return `<div class="small mt">Następny: ${bibTag(nx)}${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}${nx.team ? ` <span class="muted">(${U.esc(W.nationData(nx.team).name)})</span>` : ''}</div>`;
   }

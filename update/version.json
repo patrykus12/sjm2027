@@ -1,1 +1,1 @@
-{"version":"2612031132","bundle":"game-2612031132.json","sha256":"54b32b683a6217fd7d9ddc2765b062845a60450e3590191e995a9be323c48ae8","size":1281709,"minShell":2,"notes":"Drobna poprawka komentarzy w kodzie (bez zmian w rozgrywce)."}
+{"version":"2612031512","bundle":"game-2612031512.json","sha256":"1535dd18c8d5399ce235210bdac56c9e82100151c630bd50a76aa304ffc1aeb3","size":1281694,"minShell":2,"notes":"Poprawione komunikaty o medalach i o miejscu w konkursie przy silnym wietrze."}
