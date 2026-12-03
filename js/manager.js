@@ -3189,7 +3189,7 @@ SJM.M = (function () {
   // przy 53 + 0,28 × siła szóstka potrajała w 10 sezonów pulę juniorów na poziom PŚ, a świat odjeżdżał średniakom
   const YOUTH_POT = (strength) => 60 + strength * 0.2;
   // perełki niezależne od szkolenia (akademia, skaut i siła kraju nie mają wpływu na samą szansę):
-  // GIFTED – junior na miarę PŚ (słabsze kraje częściej), TALENT_OF_GEN – talent pokoleniowy (Małysz, Prevc, Kobayashi), wszędzie
+  // GIFTED – junior na miarę PŚ (słabsze kraje częściej), TALENT_OF_GEN – talent pokoleniowy (mistrz na lata), wszędzie
   const GIFTED = { maxStrength: 80, chance: 0.08, strongChance: 0.05, pot: 88, sd: 4 };
   const TALENT_OF_GEN = { chance: 0.015, pot: 95, sd: 2 };
   // cykl szkolenia gracza (boom / słabszy rocznik): słabszy niż u AI i działa tylko na nabór
