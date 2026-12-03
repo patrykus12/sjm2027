@@ -60,6 +60,45 @@ SJM.EV = (function () {
   const weakerNation = () => pick(SJM.NATIONS.filter((n) => n.code !== st().nation && n.strength < 55)).code;
   const OTHER_SPORTS = ['gimnastyki sportowej', 'akrobatyki', 'skoków do wody', 'snowboardu', 'narciarstwa alpejskiego', 'lekkoatletyki (skok wzwyż)'];
 
+  // ---------- Szanse powodzenia (jak w CK3) ----------
+  // Decyzja: { t, cost?, pay?, hint? + fx? (skutek pewny), odds?: (c) => [[opis, wartość], ...], ok: {hint, fx}, fail: {hint, fx} }
+  // Szansa = suma czynników (baza + modyfikatory), przycięta do 5–95%. Wynik losowany w chwili decyzji.
+  const B = (v) => ['Szansa bazowa', v];
+  const F = (label, v) => [label, v];
+  const IF = (cond, label, v) => (cond ? [label, v] : null);
+  function S(role, w = 0.3) {
+    const x = staff(role), ro = SJM.STAFF_ROLES[role].name;
+    return x ? [`${ro}: ${sName(x)} (jakość ${x.quality})`, ((x.quality - 50) / 100) * w] : [`${ro}: brak`, -w / 3];
+  }
+  const MEN = (j, w = 0.4) => (j ? [`Psychika: ${nm(j)} (${Math.round(j.attrs.mental)})`, ((j.attrs.mental - 70) / 100) * w] : null);
+  const MOR = (j, w = 0.3) => (j ? [`Morale: ${nm(j)} (${Math.round(j.morale)})`, ((j.morale - 50) / 100) * w] : null);
+  const POP = (w = 0.25) => [`Popularność federacji (${Math.round(P().popularity)})`, ((P().popularity - 50) / 100) * w];
+  const BRD = (w = 0.25) => [`Zaufanie zarządu (${Math.round(P().board)})`, ((P().board - 50) / 100) * w];
+  const TR = (j, key, v) => (j && (j.known || []).includes(key) ? [`${SJM.TRAITS[key].icon} ${SJM.TRAITS[key].name}`, v] : null);
+  const MIN_P = 0.05, MAX_P = 0.95;
+  function oddsOf(c, ctx) {
+    if (!c.odds) return null;
+    const raw = c.odds(ctx).filter(Boolean).filter(([, v], i) => i === 0 || Math.abs(v) >= 0.005);
+    const sum = raw.reduce((a, [, v]) => a + v, 0);
+    return { p: U.clamp(sum, MIN_P, MAX_P), factors: raw.map(([label, v]) => ({ label, v })) };
+  }
+  // wykonanie decyzji; forced: true/false wymusza wynik (testy)
+  function outcome(c, ctx, forced) {
+    const o = oddsOf(c, ctx);
+    const cost = c.cost ? c.cost(ctx) : 0;
+    if (cost > 0 && c.pay !== false) money(-cost, c.pay || c.t);
+    const parts = [];
+    if (c.now) parts.push(c.now(ctx));
+    let success = null;
+    if (o) {
+      success = forced !== undefined ? !!forced : Math.random() < o.p;
+      const br = success ? c.ok : c.fail;
+      if (br && br.fx) parts.push(br.fx(ctx));
+    }
+    return { text: parts.filter(Boolean).join(' ') || 'Decyzja została podjęta.', p: o ? o.p : null, success };
+  }
+  const rollLine = (r) => (r.p == null ? '' : `🎲 Szansa ${Math.round(r.p * 100)}% – ${r.success ? '<b class="pos">powodzenie</b>' : '<b class="neg">niepowodzenie</b>'}<br>`);
+
   // ---------- Szablony wydarzeń ----------
   const T = [
     // ===================== ZAWODNICY =====================
@@ -69,9 +108,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} krytykuje trenera w mediach`,
       text: (c) => `W wywiadzie dla telewizji ${nm(J(c.jid))} stwierdził, że „plan treningowy kadry A nie odpowiada jego potrzebom". Trener ${sName(staff('coachA'))} jest wyraźnie urażony, a dziennikarze dzwonią po komentarz.`,
       choices: [
-        { t: 'Publicznie upomnieć zawodnika', hint: 'zarząd +, morale zawodnika −−', fx: (c) => { morale(J(c.jid), -12); board(2); return 'Zawodnik przyjął upomnienie chłodno. Zarząd docenia stanowczość.'; } },
-        { t: 'Rozmowa w cztery oczy', hint: 'morale +, szansa na zgodę', fx: (c) => { const j = J(c.jid); if (chance(0.65)) { morale(j, 10); return 'Szczera rozmowa oczyściła atmosferę – zawodnik przeprosił trenera.'; } morale(j, 3); mod('train', -0.03, 4, 'Napięcia w kadrze A'); return 'Rozmowa niewiele dała – w kadrze wciąż czuć napięcie.'; } },
-        { t: 'Stanąć po stronie zawodnika', hint: 'morale ++, trener obrażony (trening −)', fx: (c) => { morale(J(c.jid), 15); mod('train', -0.06, 6, 'Obrażony trener główny'); board(-2); return 'Zawodnik jest zachwycony, ale trener główny traci zapał do pracy.'; } },
+        { t: 'Publicznie upomnieć zawodnika', hint: 'zarząd +2', fx: () => { board(2); return 'Zarząd docenia stanowczość.'; }, odds: (c) => [B(0.5), MEN(J(c.jid)), S('psych', 0.2)], ok: { hint: 'przyjmuje krytykę (morale −4)', fx: (c) => { morale(J(c.jid), -4); return 'Zawodnik przyjął upomnienie i przeprosił trenera.'; } }, fail: { hint: 'obraża się (morale −14, forma −1)', fx: (c) => { morale(J(c.jid), -14); form(J(c.jid), -1); return 'Zawodnik obraził się i zamknął w sobie.'; } } },
+        { t: 'Rozmowa w cztery oczy', odds: (c) => [B(0.5), S('psych'), MOR(J(c.jid))], ok: { hint: 'zgoda w kadrze (morale +10)', fx: (c) => { morale(J(c.jid), 10); return 'Szczera rozmowa oczyściła atmosferę – zawodnik przeprosił trenera.'; } }, fail: { hint: 'napięcie zostaje (trening −3% na 6 tyg., zarząd −2)', fx: () => { mod('train', -0.03, 6, 'Napięcia w kadrze A'); board(-2); return 'Rozmowa niewiele dała – w kadrze wciąż czuć napięcie, a zarząd pyta o brak reakcji.'; } } },
+        { t: 'Stanąć po stronie zawodnika', hint: 'morale zawodnika +15, zarząd −2', fx: (c) => { morale(J(c.jid), 15); board(-2); return 'Zawodnik jest zachwycony.'; }, odds: () => [B(0.4), S('coachA', 0.3)], ok: { hint: 'trener przełyka urazę', fx: () => 'Trener główny zachował profesjonalizm.' }, fail: { hint: 'trener obrażony (trening −6% na 8 tyg.)', fx: () => { mod('train', -0.06, 8, 'Obrażony trener główny'); return 'Trener główny traci zapał do pracy.'; } } },
       ],
     },
     {
@@ -80,9 +119,9 @@ SJM.EV = (function () {
       title: (c) => `Kryzys formy: ${nm(J(c.jid))}`,
       text: (c) => `${nm(J(c.jid))} od kilku tygodni skacze wyraźnie poniżej oczekiwań. Sztab proponuje kilka rozwiązań.`,
       choices: [
-        { t: 'Indywidualny obóz w Planicy', hint: '−25 tys. €, forma ++, zmęczenie +', cost: () => 25000, fx: (c) => { const j = J(c.jid); money(-25000, 'Obóz indywidualny: ' + nm(j)); form(j, 4); fatigue(j, 10); return 'Kilka spokojnych dni na skoczni przyniosło poprawę – skoki znów są długie.'; } },
-        { t: 'Odpoczynek od startów', hint: 'zmęczenie −−, forma +, morale −', fx: (c) => { const j = J(c.jid); fatigue(j, -35); form(j, 2.5); morale(j, -5); return 'Zawodnik odpoczywa – świeżość wróciła, choć nie jest zadowolony z przerwy.'; } },
-        { t: 'Zaufać mu i nic nie zmieniać', hint: 'morale +, wynik niepewny', fx: (c) => { const j = J(c.jid); morale(j, 8); if (chance(0.5)) { form(j, 3); return 'Zaufanie zadziałało – zawodnik złapał rytm.'; } form(j, -1); return 'Niestety, kryzys się pogłębia.'; } },
+        { t: 'Indywidualny obóz w Planicy', cost: () => 25000, pay: 'Obóz indywidualny', hint: 'zmęczenie +10', fx: (c) => { fatigue(J(c.jid), 10); return ''; }, odds: (c) => [B(0.6), S('coachA'), MOR(J(c.jid), 0.2)], ok: { hint: 'forma +4', fx: (c) => { form(J(c.jid), 4); return 'Kilka spokojnych dni na skoczni przyniosło przełom – skoki znów są długie.'; } }, fail: { hint: 'forma +1', fx: (c) => { form(J(c.jid), 1); return 'Obóz dał niewiele – zawodnik wciąż szuka rytmu.'; } } },
+        { t: 'Odpoczynek od startów (1 tydz.)', hint: 'opuści tydzień, zmęczenie −35', fx: (c) => { const j = J(c.jid); suspend(j, 1); fatigue(j, -35); return ''; }, odds: () => [B(0.6), S('physio')], ok: { hint: 'forma +3', fx: (c) => { form(J(c.jid), 3); return 'Świeżość wróciła – zawodnik skacze lżej.'; } }, fail: { hint: 'forma +0,5, morale −5', fx: (c) => { form(J(c.jid), 0.5); morale(J(c.jid), -5); return 'Przerwa niewiele zmieniła, a zawodnik jest zły, że nie startował.'; } } },
+        { t: 'Zaufać mu i nic nie zmieniać', hint: 'morale +6', fx: (c) => { morale(J(c.jid), 6); return ''; }, odds: (c) => [B(0.35), MEN(J(c.jid)), MOR(J(c.jid))], ok: { hint: 'forma +3', fx: (c) => { form(J(c.jid), 3); return 'Zaufanie zadziałało – zawodnik złapał rytm.'; } }, fail: { hint: 'forma −1,5, morale −8', fx: (c) => { form(J(c.jid), -1.5); morale(J(c.jid), -8); return 'Niestety, kryzys się pogłębia.'; } } },
       ],
     },
     {
@@ -91,9 +130,9 @@ SJM.EV = (function () {
       title: (c) => `Utalentowany junior chce rzucić skoki`,
       text: (c) => `${nm(J(c.jid))} (${age(J(c.jid))} l.) rozważa zakończenie kariery – rodzice wolą, by skupił się na nauce. Trenerzy uważają go za jeden z największych talentów w kraju.`,
       choices: [
-        { t: 'Zaproponować stypendium naukowo-sportowe', hint: '−20 tys. €, zostaje, morale ++', cost: () => 20000, fx: (c) => { const j = J(c.jid); money(-20000, 'Stypendium: ' + nm(j)); morale(j, 15); return 'Rodzina przyjęła stypendium – talent zostaje w skokach.'; } },
-        { t: 'Rozmowa z rodzicami', hint: 'za darmo, 60% że zostanie', fx: (c) => { const j = J(c.jid); if (chance(0.6)) { morale(j, 6); return 'Udało się przekonać rodziców – junior zostaje.'; } delete st().jumpers[j.id]; return 'Rodzice byli nieugięci. Junior zakończył przygodę ze skokami.'; } },
-        { t: 'Uszanować decyzję', hint: 'zawodnik odchodzi', fx: (c) => { delete st().jumpers[c.jid]; return 'Junior odchodzi ze sportu.'; } },
+        { t: 'Zaproponować stypendium naukowo-sportowe', cost: () => 20000, pay: 'Stypendium juniora', odds: (c) => [B(0.75), MOR(J(c.jid), 0.2)], ok: { hint: 'zostaje (morale +12)', fx: (c) => { morale(J(c.jid), 12); return 'Rodzina przyjęła stypendium – talent zostaje w skokach.'; } }, fail: { hint: 'odchodzi mimo stypendium', fx: (c) => { delete st().jumpers[c.jid]; return 'Rodzice byli nieugięci – pieniądze nie pomogły. Junior kończy ze skokami.'; } } },
+        { t: 'Rozmowa z rodzicami', odds: (c) => [B(0.4), S('coachJ'), POP(0.2), MOR(J(c.jid), 0.2)], ok: { hint: 'zostaje (morale +6)', fx: (c) => { morale(J(c.jid), 6); return 'Udało się przekonać rodziców – junior zostaje.'; } }, fail: { hint: 'odchodzi', fx: (c) => { delete st().jumpers[c.jid]; return 'Rodzice byli nieugięci. Junior zakończył przygodę ze skokami.'; } } },
+        { t: 'Uszanować decyzję', hint: 'odchodzi, popularność +0,5', fx: (c) => { delete st().jumpers[c.jid]; pop(0.5); return 'Junior odchodzi ze sportu. Media chwalą federację za szacunek dla rodziny.'; } },
       ],
     },
     {
@@ -102,9 +141,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} może zmienić obywatelstwo`,
       text: (c) => `Federacja (${natName(c.nat)}) zaproponowała ${nm(J(c.jid))} starty w swoich barwach – z gwarancją miejsca w Pucharze Świata. Zawodnik ma poczucie, że u nas nie dostaje szans.`,
       choices: [
-        { t: 'Obiecać miejsce w kadrze A', hint: 'przechodzi do kadry A (jeśli jest miejsce), morale ++', fx: (c) => { const j = J(c.jid); const err = M.setGroup(j.id, 'A'); morale(j, 15); return err ? 'Obiecaliśmy więcej startów, ale kadra A jest pełna – zawodnik czeka na swoją szansę.' : 'Zawodnik dołącza do kadry A i zostaje.'; } },
-        { t: 'Zaproponować stypendium', hint: '−40 tys. €, zostaje', cost: () => 40000, fx: (c) => { money(-40000, 'Stypendium zatrzymujące'); morale(J(c.jid), 10); return 'Stypendium przekonało zawodnika do pozostania.'; } },
-        { t: 'Pozwolić mu odejść', hint: 'zawodnik zmienia barwy, popularność −', fx: (c) => { const j = J(c.jid); j.nation = c.nat; j.group = null; pop(-1); return `${nm(j)} będzie od teraz skakał dla kraju: ${natName(c.nat)}.`; } },
+        { t: 'Obiecać miejsce w kadrze A', odds: (c) => [B(0.7), IF(group('A').length >= 8, 'Kadra A jest pełna – obietnica bez pokrycia', -0.3), MOR(J(c.jid))], ok: { hint: 'zostaje (do kadry A, jeśli jest miejsce; morale +15)', fx: (c) => { const j = J(c.jid); const err = M.setGroup(j.id, 'A'); morale(j, 15); return err ? 'Zawodnik uwierzył w obietnicę i czeka na miejsce w kadrze A.' : 'Zawodnik dołącza do kadry A i zostaje.'; } }, fail: { hint: 'nie wierzy i zmienia barwy', fx: (c) => { const j = J(c.jid); j.nation = c.nat; j.group = null; return `${nm(j)} nie uwierzył w obietnice – będzie skakał dla kraju: ${natName(c.nat)}.`; } } },
+        { t: 'Zaproponować stypendium', cost: () => 40000, pay: 'Stypendium zatrzymujące', odds: (c) => [B(0.8), MOR(J(c.jid), 0.2)], ok: { hint: 'zostaje (morale +10)', fx: (c) => { morale(J(c.jid), 10); return 'Stypendium przekonało zawodnika do pozostania.'; } }, fail: { hint: 'i tak odchodzi', fx: (c) => { const j = J(c.jid); j.nation = c.nat; j.group = null; return `Pieniądze nie wystarczyły – ${nm(j)} wybiera barwy kraju: ${natName(c.nat)}.`; } } },
+        { t: 'Pozwolić mu odejść za rekompensatą', hint: 'zawodnik zmienia barwy, +15 tys. €, popularność −1', fx: (c) => { const j = J(c.jid); j.nation = c.nat; j.group = null; pop(-1); money(15000, 'Rekompensata za zmianę barw'); return `${nm(j)} będzie od teraz skakał dla kraju: ${natName(c.nat)}. Tamtejsza federacja wypłaciła rekompensatę za szkolenie.`; } },
       ],
     },
     {
@@ -113,9 +152,9 @@ SJM.EV = (function () {
       title: (c) => `Nocna impreza na zgrupowaniu`,
       text: (c) => `Media opublikowały zdjęcia ${nm(J(c.jid))} z nocnej imprezy w trakcie zgrupowania kadry. Kibice są podzieleni, zarząd czeka na reakcję.`,
       choices: [
-        { t: 'Zawieszenie na 2 tygodnie', hint: 'zawodnik nie wystartuje, zarząd +', fx: (c) => { const j = J(c.jid); suspend(j, 2); morale(j, -10); board(3); return 'Zawodnik został zawieszony. Zarząd chwali dyscyplinę.'; } },
-        { t: 'Kara finansowa i rozmowa', hint: 'morale −, zarząd +', fx: (c) => { morale(J(c.jid), -6); board(1); money(5000, 'Kara regulaminowa'); return 'Zawodnik zapłacił karę i przeprosił kolegów.'; } },
-        { t: 'Przymknąć oko', hint: 'popularność −, zarząd −', fx: (c) => { morale(J(c.jid), 4); pop(-2); board(-3); group('A').forEach((x) => morale(x, -2)); return 'Sprawa ucichła, ale reszta kadry odbiera to jako brak konsekwencji.'; } },
+        { t: 'Zawieszenie na 2 tygodnie', hint: 'nie wystartuje 2 tyg., zarząd +3', fx: (c) => { suspend(J(c.jid), 2); board(3); return 'Zarząd chwali dyscyplinę.'; }, odds: (c) => [B(0.5), MEN(J(c.jid))], ok: { hint: 'przyjmuje karę (morale −4)', fx: (c) => { morale(J(c.jid), -4); return 'Zawodnik przyjął karę i obiecał poprawę.'; } }, fail: { hint: 'obrażony (morale −12)', fx: (c) => { morale(J(c.jid), -12); return 'Zawodnik uważa karę za przesadną.'; } } },
+        { t: 'Kara finansowa i rozmowa', hint: '+5 tys. € (kara), zarząd +1', fx: () => { money(5000, 'Kara regulaminowa'); board(1); return ''; }, odds: (c) => [B(0.55), S('psych', 0.25), MOR(J(c.jid))], ok: { hint: 'sprawa zamknięta (morale −2)', fx: (c) => { morale(J(c.jid), -2); return 'Zawodnik zapłacił karę i przeprosił kolegów.'; } }, fail: { hint: 'media drążą (popularność −1,5, morale −6)', fx: (c) => { pop(-1.5); morale(J(c.jid), -6); return 'Media uznały karę za symboliczną i drążą temat.'; } } },
+        { t: 'Przymknąć oko', hint: 'morale zawodnika +4', fx: (c) => { morale(J(c.jid), 4); return ''; }, odds: () => [B(0.4), POP(0.3)], ok: { hint: 'sprawa ucicha', fx: () => 'Sprawa szybko ucichła.' }, fail: { hint: 'popularność −2, zarząd −3, morale kadry A −2', fx: () => { pop(-2); board(-3); group('A').forEach((x) => morale(x, -2)); return 'Reszta kadry odbiera to jako brak konsekwencji, a zarząd jest wściekły.'; } } },
       ],
     },
     {
@@ -124,8 +163,8 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} chce zmienić narty`,
       text: (c) => `${nm(J(c.jid))} jest przekonany, że nowy model nart innego producenta da mu kilka metrów. Zmiana sprzętu w trakcie sezonu to jednak ryzyko.`,
       choices: [
-        { t: 'Kupić nowe narty i testować', hint: '−30 tys. €, lot +, chwilowo forma −', cost: () => 30000, fx: (c) => { const j = J(c.jid); money(-30000, 'Nowe narty: ' + nm(j)); attr(j, 'flight', 1.5); form(j, -1.5); return 'Pierwsze skoki na nowych nartach są nierówne, ale potencjał jest wyraźny.'; } },
-        { t: 'Odmówić – zostajemy przy sprawdzonym sprzęcie', hint: 'morale −', fx: (c) => { morale(J(c.jid), -7); return 'Zawodnik jest rozczarowany, ale akceptuje decyzję.'; } },
+        { t: 'Kupić nowe narty i testować', cost: () => 30000, pay: 'Nowe narty', hint: 'forma −1 (adaptacja)', fx: (c) => { form(J(c.jid), -1); return ''; }, odds: () => [B(0.5), S('tech', 0.4)], ok: { hint: 'lot +2', fx: (c) => { attr(J(c.jid), 'flight', 2); return 'Nowe narty niosą wyraźnie dalej!'; } }, fail: { hint: 'narty nie pasują (forma −1,5, morale −3)', fx: (c) => { form(J(c.jid), -1.5); morale(J(c.jid), -3); return 'Nowe narty nie pasują do stylu zawodnika – wracamy do starych.'; } } },
+        { t: 'Odmówić – zostajemy przy sprawdzonym sprzęcie', odds: (c) => [B(0.5), MEN(J(c.jid))], ok: { hint: 'morale −2', fx: (c) => { morale(J(c.jid), -2); return 'Zawodnik zrozumiał argumenty serwismenów.'; } }, fail: { hint: 'morale −9', fx: (c) => { morale(J(c.jid), -9); return 'Zawodnik jest przekonany, że odebrano mu kilka metrów.'; } } },
       ],
     },
     {
@@ -134,9 +173,9 @@ SJM.EV = (function () {
       title: (c) => `Osobisty sponsor dla ${nm(J(c.jid))}`,
       text: (c) => `Firma konkurencyjna wobec naszego sponsora generalnego chce podpisać osobisty kontrakt z ${nm(J(c.jid))}. Zawodnik bardzo na to liczy.`,
       choices: [
-        { t: 'Zgodzić się', hint: 'morale ++, sponsorzy federacji − (10 tyg.)', fx: (c) => { morale(J(c.jid), 12); mod('sponsor', -0.08, 10, 'Konflikt sponsorów'); return 'Zawodnik podpisał kontrakt. Nasz sponsor generalny nie kryje niezadowolenia.'; } },
-        { t: 'Odmówić', hint: 'morale −−', fx: (c) => { morale(J(c.jid), -12); return 'Zawodnik jest wyraźnie rozczarowany.'; } },
-        { t: 'Negocjować kompromis', hint: '50%: obie strony zadowolone + wpływy', fx: (c) => { if (chance(0.5)) { money(c.amount, 'Prowizja od kontraktu sponsorskiego'); morale(J(c.jid), 8); return `Kompromis! Federacja otrzymuje ${k(c.amount)} prowizji.`; } morale(J(c.jid), -4); return 'Negocjacje zakończyły się fiaskiem.'; } },
+        { t: 'Zgodzić się', hint: 'morale +12', fx: (c) => { morale(J(c.jid), 12); return 'Zawodnik podpisał kontrakt.'; }, odds: () => [B(0.45), POP(0.3)], ok: { hint: 'sponsor generalny przełyka to', fx: () => 'Sponsor generalny nie robi problemów.' }, fail: { hint: 'sponsorzy −8% (10 tyg.)', fx: () => { mod('sponsor', -0.08, 10, 'Konflikt sponsorów'); return 'Sponsor generalny nie kryje niezadowolenia i obcina świadczenia.'; } } },
+        { t: 'Odmówić – lojalność wobec sponsora', hint: 'morale −10, sponsorzy +4% (10 tyg.)', fx: (c) => { morale(J(c.jid), -10); mod('sponsor', 0.04, 10, 'Lojalność wobec sponsora'); return 'Sponsor generalny docenia lojalność, zawodnik jest rozczarowany.'; } },
+        { t: 'Negocjować kompromis', odds: () => [B(0.45), POP(0.25), BRD(0.15)], ok: { hint: 'prowizja dla federacji, morale +8', fx: (c) => { money(c.amount, 'Prowizja od kontraktu sponsorskiego'); morale(J(c.jid), 8); return `Kompromis! Federacja otrzymuje ${k(c.amount)} prowizji.`; } }, fail: { hint: 'morale −4, sponsorzy −4% (8 tyg.)', fx: (c) => { morale(J(c.jid), -4); mod('sponsor', -0.04, 8, 'Nieudane negocjacje sponsorskie'); return 'Negocjacje zakończyły się fiaskiem – obie strony są niezadowolone.'; } } },
       ],
     },
     {
@@ -145,9 +184,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} myśli o końcu kariery`,
       text: (c) => `Doświadczony ${nm(J(c.jid))} (${age(J(c.jid))} l.) przyznał, że coraz trudniej mu się zmotywować. Rozważa zakończenie kariery jeszcze w tym sezonie.`,
       choices: [
-        { t: 'Przekonać go do kontynuacji', hint: 'morale +, zostaje', fx: (c) => { morale(J(c.jid), 10); return 'Weteran zostaje – „jeszcze nie powiedziałem ostatniego słowa".'; } },
-        { t: 'Zaproponować mu posadę w sztabie po karierze', hint: 'odchodzi teraz, tani trener na rynku', fx: (c) => { const j = J(c.jid); const x = W.genStaff(pick(['coachB', 'coachJ']), U.randInt(55, 72), st().nation); x.first = j.first; x.last = j.last; x.age = age(j); x.salary = Math.round(x.salary * 0.6 / 1000) * 1000; x.greed = 0.6; x.exJumper = true; st().staffMarket.unshift(x); delete st().jumpers[j.id]; pop(1); return `${nm(j)} kończy karierę i jest gotów pracować jako trener. Znajdziesz go wśród wolnych agentów i zatrudnisz w oknie kontraktowym po sezonie.`; } },
-        { t: 'Uszanować jego decyzję', hint: 'kończy karierę, popularność +', fx: (c) => { const j = J(c.jid); delete st().jumpers[j.id]; pop(1); return `${nm(j)} pożegnał się z kibicami. Wzruszający moment.`; } },
+        { t: 'Przekonać go do kontynuacji', odds: (c) => [B(0.55), MOR(J(c.jid)), S('psych', 0.2)], ok: { hint: 'zostaje z nową energią (morale +10)', fx: (c) => { morale(J(c.jid), 10); return 'Weteran zostaje – „jeszcze nie powiedziałem ostatniego słowa".'; } }, fail: { hint: 'zostaje bez serca (forma −2, morale −5)', fx: (c) => { form(J(c.jid), -2); morale(J(c.jid), -5); return 'Weteran został, ale bez przekonania – widać to na skoczni.'; } } },
+        { t: 'Zaproponować mu posadę w sztabie po karierze', hint: 'kończy karierę teraz, tani trener na rynku, popularność +0,5', fx: (c) => { const j = J(c.jid); const x = W.genStaff(pick(['coachB', 'coachJ']), U.randInt(55, 72), st().nation); x.first = j.first; x.last = j.last; x.age = age(j); x.salary = Math.round(x.salary * 0.6 / 1000) * 1000; x.greed = 0.6; x.exJumper = true; st().staffMarket.unshift(x); delete st().jumpers[j.id]; pop(0.5); return `${nm(j)} kończy karierę i jest gotów pracować jako trener. Znajdziesz go wśród wolnych agentów i zatrudnisz w oknie kontraktowym po sezonie.`; } },
+        { t: 'Uszanować decyzję – pożegnalny skok przed kibicami', hint: 'kończy karierę, popularność +2', fx: (c) => { const j = J(c.jid); delete st().jumpers[j.id]; pop(2); return `${nm(j)} pożegnał się z kibicami. Wzruszający moment.`; } },
       ],
     },
     {
@@ -156,9 +195,9 @@ SJM.EV = (function () {
       title: (c) => `Leczenie kontuzji: ${nm(J(c.jid))}`,
       text: (c) => `Lekarze przedstawili opcje leczenia ${nm(J(c.jid))} (przewidywana przerwa: ${Math.ceil(J(c.jid).injury)} tyg.).`,
       choices: [
-        { t: 'Zabieg w klinice za granicą', hint: '−60 tys. €, przerwa o połowę krótsza', cost: () => 60000, fx: (c) => { const j = J(c.jid); money(-60000, 'Leczenie: ' + nm(j)); j.injury = Math.ceil(j.injury / 2); return 'Zabieg się udał – powrót znacznie szybciej.'; } },
-        { t: 'Standardowa rehabilitacja', hint: 'bez kosztów', fx: () => 'Zawodnik przechodzi rehabilitację zgodnie z planem.' },
-        { t: 'Przyspieszony powrót', hint: 'przerwa −60%, ryzyko nawrotu', fx: (c) => { const j = J(c.jid); j.injury = Math.ceil(j.injury * 0.4); if (chance(0.35)) schedule('reinjury', j.injury + U.randInt(2, 5), { jid: j.id }); return 'Zawodnik wraca szybciej niż zakładano…'; } },
+        { t: 'Zabieg w klinice za granicą', cost: () => 60000, pay: 'Leczenie za granicą', odds: () => [B(0.75), S('physio', 0.2)], ok: { hint: 'przerwa o połowę krótsza', fx: (c) => { const j = J(c.jid); j.injury = Math.ceil(j.injury / 2); return 'Zabieg się udał – powrót znacznie szybciej.'; } }, fail: { hint: 'przerwa tylko o 20% krótsza', fx: (c) => { const j = J(c.jid); j.injury = Math.ceil(j.injury * 0.8); return 'Zabieg nie przyniósł przełomu.'; } } },
+        { t: 'Standardowa rehabilitacja', odds: () => [B(0.3), S('physio', 0.5)], ok: { hint: 'przerwa −1 tydz.', fx: (c) => { const j = J(c.jid); j.injury = Math.max(1, j.injury - 1); return 'Fizjoterapeuci zrobili świetną robotę – powrót tydzień szybciej.'; } }, fail: { hint: 'przerwa bez zmian', fx: () => 'Zawodnik przechodzi rehabilitację zgodnie z planem.' } },
+        { t: 'Przyspieszony powrót', hint: 'przerwa −60%', fx: (c) => { const j = J(c.jid); j.injury = Math.ceil(j.injury * 0.4); return 'Zawodnik wraca szybciej niż zakładano…'; }, odds: () => [B(0.6), S('physio', 0.3)], ok: { hint: 'uraz się nie odnawia', fx: () => '' }, fail: { hint: 'nawrót kontuzji za kilka tygodni', fx: (c) => { const j = J(c.jid); schedule('reinjury', j.injury + U.randInt(2, 5), { jid: j.id }); return ''; } } },
       ],
     },
     {
@@ -174,9 +213,9 @@ SJM.EV = (function () {
       title: () => 'Konflikt w kadrze A',
       text: (c) => `${nm(J(c.a))} i ${nm(J(c.b))} pokłócili się o kolejność w składzie drużyny. Atmosfera w pokoju hotelowym jest napięta.`,
       choices: [
-        { t: 'Rozdzielić ich na zgrupowaniach', hint: '−5 tys. €', cost: () => 5000, fx: (c) => { money(-5000, 'Dodatkowe pokoje'); return 'Napięcie opadło, choć problem nie zniknął.'; } },
-        { t: 'Wspólny wyjazd integracyjny', hint: '−30 tys. €, morale kadry A +, forma +', cost: () => 30000, fx: () => { money(-30000, 'Wyjazd integracyjny kadry A'); group('A').forEach((x) => { morale(x, 8); form(x, 1); }); return 'Wspólny rafting i grill zbliżyły zespół. Atmosfera wyraźnie lepsza.'; } },
-        { t: `Stanąć po stronie jednego z nich`, hint: 'jeden morale ++, drugi −−', fx: (c) => { const [w, l] = ovr(J(c.a)) >= ovr(J(c.b)) ? [J(c.a), J(c.b)] : [J(c.b), J(c.a)]; morale(w, 10); morale(l, -15); return `Poparłeś ${nm(w)}. ${nm(l)} czuje się pominięty.`; } },
+        { t: 'Rozdzielić ich na zgrupowaniach', cost: () => 5000, pay: 'Dodatkowe pokoje', odds: () => [B(0.7)], ok: { hint: 'napięcie opada', fx: () => 'Napięcie opadło.' }, fail: { hint: 'obaj morale −4', fx: (c) => { morale(J(c.a), -4); morale(J(c.b), -4); return 'Rozdzielenie niewiele dało – konflikt przeniósł się do mediów społecznościowych.'; } } },
+        { t: 'Wspólny wyjazd integracyjny', cost: () => 30000, pay: 'Wyjazd integracyjny kadry A', odds: () => [B(0.55), S('psych')], ok: { hint: 'morale kadry A +8, forma +1', fx: () => { group('A').forEach((x) => { morale(x, 8); form(x, 1); }); return 'Wspólny rafting i grill zbliżyły zespół. Atmosfera wyraźnie lepsza.'; } }, fail: { hint: 'miło, ale konflikt wraca (obaj morale −4)', fx: (c) => { morale(J(c.a), -4); morale(J(c.b), -4); return 'Było miło, ale po powrocie kłótnia wybuchła na nowo.'; } } },
+        { t: 'Stanąć po stronie lepszego z nich', hint: 'lepszy morale +10, drugi −15', fx: (c) => { const [w, l] = ovr(J(c.a)) >= ovr(J(c.b)) ? [J(c.a), J(c.b)] : [J(c.b), J(c.a)]; morale(w, 10); morale(l, -15); return `Poparłeś ${nm(w)}. ${nm(l)} czuje się pominięty.`; } },
       ],
     },
     {
@@ -185,8 +224,8 @@ SJM.EV = (function () {
       title: () => 'Talent z innej dyscypliny',
       text: (c) => `Koordynator szkolenia zauważył ${c.age}-latka trenującego ${c.sport}. Doskonała koordynacja i odwaga – mógłby zostać świetnym skoczkiem.`,
       choices: [
-        { t: 'Zainwestować w indywidualny program', hint: '−30 tys. €, nowy junior z dużym potencjałem', cost: () => 30000, fx: (c) => { money(-30000, 'Program dla talentu'); const j = W.genJumper(st().nation, Math.max(15, c.age), 82, 5); j.group = 'R'; st().jumpers[j.id] = j; return `${nm(j)} rozpoczyna treningi na skoczni! Znajdziesz go w kadrze (kluby).`; } },
-        { t: 'Zaprosić na testy bez zobowiązań', hint: '50% – dołączy z mniejszym potencjałem', fx: (c) => { if (chance(0.5)) { const j = W.genJumper(st().nation, Math.max(15, c.age), 74, 7); j.group = 'R'; st().jumpers[j.id] = j; return `${nm(j)} spróbował i został przy skokach.`; } return 'Chłopak wybrał jednak swoją dyscyplinę.'; } },
+        { t: 'Zainwestować w indywidualny program', cost: () => 30000, pay: 'Program dla talentu', odds: () => [B(0.55), S('scout', 0.4), S('coachJ', 0.2)], ok: { hint: 'junior z dużym potencjałem', fx: (c) => { const j = W.genJumper(st().nation, Math.max(15, c.age), 84, 5); j.group = 'R'; st().jumpers[j.id] = j; return `${nm(j)} rozpoczyna treningi na skoczni i robi furorę! Znajdziesz go w kadrze (kluby).`; } }, fail: { hint: 'junior przeciętny', fx: (c) => { const j = W.genJumper(st().nation, Math.max(15, c.age), 70, 6); j.group = 'R'; st().jumpers[j.id] = j; return `${nm(j)} zaczął skakać, ale talent okazał się przeciętny.`; } } },
+        { t: 'Zaprosić na testy bez zobowiązań', odds: () => [B(0.35), S('scout', 0.4), POP(0.2)], ok: { hint: 'dołączy (mniejszy potencjał)', fx: (c) => { const j = W.genJumper(st().nation, Math.max(15, c.age), 74, 7); j.group = 'R'; st().jumpers[j.id] = j; return `${nm(j)} spróbował i został przy skokach.`; } }, fail: { hint: 'zostaje przy swojej dyscyplinie', fx: () => 'Chłopak wybrał jednak swoją dyscyplinę.' } },
         { t: 'Nie angażować się', hint: 'brak efektu', fx: () => 'Temat zamknięty.' },
       ],
     },
@@ -196,8 +235,8 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} chce trenera osobistego`,
       text: (c) => `${nm(J(c.jid))} chciałby część treningów realizować z osobistym trenerem spoza kadry. Inni zawodnicy pytają, czy też tak mogą.`,
       choices: [
-        { t: 'Zgodzić się', hint: 'cechy +, morale ++, reszta kadry morale −, zarząd −', fx: (c) => { const j = J(c.jid); attrsAll(j, 0.6); morale(j, 12); group('A').filter((x) => x.id !== j.id).forEach((x) => morale(x, -3)); board(-2); return 'Zawodnik trenuje po swojemu – i na razie przynosi to efekty.'; } },
-        { t: 'Odmówić – wszyscy trenują w systemie', hint: 'morale −−', fx: (c) => { morale(J(c.jid), -12); return 'Zawodnik podporządkował się, ale jest rozgoryczony.'; } },
+        { t: 'Zgodzić się', hint: 'morale +12, reszta kadry A morale −3, zarząd −2', fx: (c) => { const j = J(c.jid); morale(j, 12); group('A').filter((x) => x.id !== j.id).forEach((x) => morale(x, -3)); board(-2); return ''; }, odds: () => [B(0.55)], ok: { hint: 'wszystkie cechy +0,8', fx: (c) => { attrsAll(J(c.jid), 0.8); return 'Zawodnik trenuje po swojemu – i przynosi to efekty.'; } }, fail: { hint: 'wszystkie cechy −0,3', fx: (c) => { attrsAll(J(c.jid), -0.3); return 'Metody osobistego trenera nie pasują do planu kadry – zawodnik się pogubił.'; } } },
+        { t: 'Odmówić – wszyscy trenują w systemie', odds: (c) => [B(0.45), MEN(J(c.jid))], ok: { hint: 'morale −4', fx: (c) => { morale(J(c.jid), -4); return 'Zawodnik podporządkował się.'; } }, fail: { hint: 'morale −12', fx: (c) => { morale(J(c.jid), -12); return 'Zawodnik podporządkował się, ale jest rozgoryczony.'; } } },
       ],
     },
     {
@@ -206,8 +245,8 @@ SJM.EV = (function () {
       title: (c) => `Problem z wagą: ${nm(J(c.jid))}`,
       text: (c) => `Kontrola BMI wykazała, że ${nm(J(c.jid))} jest na granicy normy. Grozi mu obowiązek skakania na krótszych nartach.`,
       choices: [
-        { t: 'Zatrudnić dietetyka', hint: '−15 tys. €, motoryka −, bez ryzyka', cost: () => 15000, fx: (c) => { money(-15000, 'Dietetyk kadry'); attr(J(c.jid), 'power', -0.8); return 'Waga wróciła do normy pod okiem specjalisty.'; } },
-        { t: 'Zostawić to zawodnikowi', hint: 'ryzyko dyskwalifikacji', fx: (c) => { if (chance(0.45)) { mod('dsq', 1.0, 4, 'Problemy z wagą/sprzętem'); return 'Zawodnik nie poradził sobie sam – w najbliższych konkursach ryzyko dyskwalifikacji jest wyższe.'; } return 'Zawodnik sam zadbał o dietę.'; } },
+        { t: 'Zatrudnić dietetyka', cost: () => 15000, pay: 'Dietetyk kadry', odds: () => [B(0.7)], ok: { hint: 'waga w normie bez strat', fx: () => 'Waga wróciła do normy pod okiem specjalisty.' }, fail: { hint: 'motoryka −1', fx: (c) => { attr(J(c.jid), 'power', -1); return 'Waga w normie, ale zawodnik stracił trochę siły odbicia.'; } } },
+        { t: 'Zostawić to zawodnikowi', odds: (c) => [B(0.5), MEN(J(c.jid), 0.3)], ok: { hint: 'radzi sobie sam', fx: () => 'Zawodnik sam zadbał o dietę.' }, fail: { hint: 'ryzyko dyskwalifikacji +100% (4 tyg.)', fx: () => { mod('dsq', 1.0, 4, 'Problemy z wagą/sprzętem'); return 'Zawodnik nie poradził sobie sam – w najbliższych konkursach ryzyko dyskwalifikacji jest wyższe.'; } } },
       ],
     },
     {
@@ -216,8 +255,8 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} zaproszony do programu rozrywkowego`,
       text: (c) => `Popularna stacja telewizyjna chce, by ${nm(J(c.jid))} wziął udział w kilku odcinkach programu rozrywkowego. To duża promocja dyscypliny, ale też dodatkowe obowiązki.`,
       choices: [
-        { t: 'Zgodzić się', hint: '+25 tys. €, popularność ++, zmęczenie +, forma −', fx: (c) => { const j = J(c.jid); money(25000, 'Udział w programie TV'); pop(3); fatigue(j, 15); form(j, -1.5); return 'Program bije rekordy oglądalności!'; } },
-        { t: 'Odmówić – sezon jest najważniejszy', hint: 'morale −', fx: (c) => { morale(J(c.jid), -4); return 'Zawodnik skupia się na skakaniu.'; } },
+        { t: 'Zgodzić się', hint: '+25 tys. €, popularność +3, zmęczenie +15', fx: (c) => { money(25000, 'Udział w programie TV'); pop(3); fatigue(J(c.jid), 15); return 'Program bije rekordy oglądalności!'; }, odds: (c) => [B(0.45), MEN(J(c.jid))], ok: { hint: 'forma bez strat', fx: () => 'Zawodnik godzi nagrania z treningami.' }, fail: { hint: 'forma −2', fx: (c) => { form(J(c.jid), -2); return 'Nagrania odbijają się na skokach.'; } } },
+        { t: 'Odmówić – sezon jest najważniejszy', odds: (c) => [B(0.55), MOR(J(c.jid))], ok: { hint: 'zawodnik rozumie', fx: () => 'Zawodnik skupia się na skakaniu.' }, fail: { hint: 'morale −6', fx: (c) => { morale(J(c.jid), -6); return 'Zawodnik żałuje straconej okazji.'; } } },
       ],
     },
     {
@@ -226,9 +265,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} stracił motywację`,
       text: (c) => `Psycholog alarmuje: ${nm(J(c.jid))} jest przygnębiony i nie widzi sensu w treningach.`,
       choices: [
-        { t: 'Intensywna praca z psychologiem', hint: '−10 tys. €, morale ++ (zależnie od psychologa)', cost: () => 10000, fx: (c) => { money(-10000, 'Sesje psychologiczne'); const q = staff('psych') ? staff('psych').quality : 30; morale(J(c.jid), 10 + q / 5); attr(J(c.jid), 'mental', 0.5); return 'Sesje przynoszą efekty – zawodnik odzyskuje radość ze skakania.'; } },
-        { t: 'Dać mu dwa tygodnie wolnego', hint: 'zmęczenie 0, morale +, forma −', fx: (c) => { const j = J(c.jid); fatigue(j, -100); morale(j, 12); form(j, -1); return 'Zawodnik wyjechał z rodziną w góry – wróci wypoczęty.'; } },
-        { t: 'Zagrozić przesunięciem do niższej kadry', hint: 'ryzykowne: bodziec albo załamanie', fx: (c) => { const j = J(c.jid); if (chance(0.5)) { morale(j, 12); form(j, 2); return 'Zadziałało jak zimny prysznic – zawodnik wziął się do pracy.'; } morale(j, -15); return 'To był błąd – zawodnik całkiem się zamknął w sobie.'; } },
+        { t: 'Intensywna praca z psychologiem', cost: () => 10000, pay: 'Sesje psychologiczne', odds: () => [B(0.5), S('psych', 0.5)], ok: { hint: 'morale +20, psychika +0,5', fx: (c) => { morale(J(c.jid), 20); attr(J(c.jid), 'mental', 0.5); return 'Sesje przynoszą efekty – zawodnik odzyskuje radość ze skakania.'; } }, fail: { hint: 'morale +5', fx: (c) => { morale(J(c.jid), 5); return 'Sesje pomagają tylko trochę.'; } } },
+        { t: 'Dać mu dwa tygodnie wolnego', hint: 'opuści 2 tyg., zmęczenie 0', fx: (c) => { const j = J(c.jid); suspend(j, 2); fatigue(j, -100); return ''; }, odds: () => [B(0.65)], ok: { hint: 'morale +14', fx: (c) => { morale(J(c.jid), 14); return 'Zawodnik wrócił z gór wypoczęty i uśmiechnięty.'; } }, fail: { hint: 'morale +4, forma −1', fx: (c) => { const j = J(c.jid); morale(j, 4); form(j, -1); return 'Odpoczynek nie rozwiązał problemu, a forma uciekła.'; } } },
+        { t: 'Zagrozić przesunięciem do niższej kadry', odds: (c) => [B(0.35), MEN(J(c.jid), 0.5)], ok: { hint: 'morale +12, forma +2', fx: (c) => { const j = J(c.jid); morale(j, 12); form(j, 2); return 'Zadziałało jak zimny prysznic – zawodnik wziął się do pracy.'; } }, fail: { hint: 'morale −15', fx: (c) => { morale(J(c.jid), -15); return 'To był błąd – zawodnik całkiem zamknął się w sobie.'; } } },
       ],
     },
     {
@@ -237,8 +276,8 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} puka do kadry A`,
       text: (c) => `Junior ${nm(J(c.jid))} (${age(J(c.jid))} l., ocena ${Math.round(ovr(J(c.jid)))}) świetnie spisuje się na treningach i prosi o szansę w Pucharze Świata.`,
       choices: [
-        { t: 'Awansować do kadry A', hint: 'morale ++, trener główny', fx: (c) => { const err = M.setGroup(c.jid, 'A'); if (err) return 'Kadra A jest pełna – musisz najpierw zwolnić miejsce (zakładka Kadra).'; morale(J(c.jid), 15); return 'Junior dołącza do kadry A!'; } },
-        { t: 'Jeszcze nie teraz', hint: 'morale −', fx: (c) => { morale(J(c.jid), -5); return 'Junior zostaje w kadrze juniorów – jego czas przyjdzie.'; } },
+        { t: 'Awansować do kadry A', hint: 'awans (jeśli jest miejsce)', fx: (c) => (M.setGroup(c.jid, 'A') ? 'Kadra A jest pełna – musisz najpierw zwolnić miejsce (zakładka Kadra).' : 'Junior dołącza do kadry A!'), odds: (c) => [B(0.5), MEN(J(c.jid)), TR(J(c.jid), 'bigstage', 0.1)], ok: { hint: 'morale +15', fx: (c) => { morale(J(c.jid), 15); return 'Junior jest w siódmym niebie.'; } }, fail: { hint: 'przytłoczony (morale −6, forma −1)', fx: (c) => { morale(J(c.jid), -6); form(J(c.jid), -1); return 'Presja seniorskiej kadry go przytłoczyła.'; } } },
+        { t: 'Jeszcze nie teraz', odds: (c) => [B(0.5), MEN(J(c.jid))], ok: { hint: 'forma +1 (zmotywowany)', fx: (c) => { form(J(c.jid), 1); return 'Junior trenuje jeszcze ciężej, żeby udowodnić swoje.'; } }, fail: { hint: 'morale −8', fx: (c) => { morale(J(c.jid), -8); return 'Junior czuje się niedoceniony.'; } } },
       ],
     },
     {
@@ -247,8 +286,8 @@ SJM.EV = (function () {
       title: () => 'Grypa w kadrze',
       text: () => 'Kilku zawodników ma gorączkę. Lekarz kadry sugeruje izolację chorych, ale przed nami ważne konkursy.',
       choices: [
-        { t: 'Izolacja i odpoczynek', hint: 'chorzy pauzują 1 tydzień', fx: () => { const sick = U.shuffle(healthy(my().filter((x) => x.group === 'A' || x.group === 'B'))).slice(0, 3); sick.forEach((x) => { injure(x, 1); fatigue(x, -10); }); return `Pauzują: ${sick.map(nm).join(', ')}. Wirus nie rozprzestrzenił się dalej.`; } },
-        { t: 'Leczyć i startować', hint: 'forma chorych −, ryzyko kolejnych zachorowań', fx: () => { const pool = healthy(my().filter((x) => x.group === 'A' || x.group === 'B')); const sick = U.shuffle(pool.slice()).slice(0, chance(0.4) ? 5 : 3); sick.forEach((x) => { form(x, -3); fatigue(x, 20); }); return `Osłabieni zawodnicy (${sick.map(nm).join(', ')}) wystartują, ale ich forma ucierpi.`; } },
+        { t: 'Izolacja i odpoczynek', hint: '3 chorych pauzuje 1 tydzień', fx: () => { const sick = U.shuffle(healthy(my().filter((x) => x.group === 'A' || x.group === 'B'))).slice(0, 3); sick.forEach((x) => { injure(x, 1); fatigue(x, -10); }); return `Pauzują: ${sick.map(nm).join(', ')}.`; }, odds: () => [B(0.75), S('physio', 0.3)], ok: { hint: 'wirus zatrzymany', fx: () => 'Wirus nie rozprzestrzenił się dalej.' }, fail: { hint: 'choruje 2 kolejnych', fx: () => { const more = U.shuffle(healthy(my().filter((x) => x.group === 'A' || x.group === 'B'))).slice(0, 2); more.forEach((x) => injure(x, 1)); return `Wirus i tak dopadł kolejnych: ${more.map(nm).join(', ')}.`; } } },
+        { t: 'Leczyć i startować', odds: () => [B(0.45), S('physio', 0.4)], ok: { hint: '3 chorych: forma −1,5', fx: () => { const sick = U.shuffle(healthy(my().filter((x) => x.group === 'A' || x.group === 'B'))).slice(0, 3); sick.forEach((x) => { form(x, -1.5); fatigue(x, 10); }); return `Osłabieni zawodnicy (${sick.map(nm).join(', ')}) wystartują, choroba przechodzi łagodnie.`; } }, fail: { hint: '5 chorych: forma −3, zmęczenie +20', fx: () => { const sick = U.shuffle(healthy(my().filter((x) => x.group === 'A' || x.group === 'B'))).slice(0, 5); sick.forEach((x) => { form(x, -3); fatigue(x, 20); }); return `Wirus rozlał się po kadrze (${sick.map(nm).join(', ')}) – forma mocno ucierpi.`; } } },
       ],
     },
     {
@@ -257,8 +296,8 @@ SJM.EV = (function () {
       title: () => 'Zaginiony bagaż ze sprzętem',
       text: (c) => `Linia lotnicza zgubiła pokrowiec z nartami ${nm(J(c.jid))}. Do konkursu zostało kilka dni.`,
       choices: [
-        { t: 'Kupić i dopasować nowy komplet', hint: '−20 tys. €', cost: () => 20000, fx: () => { money(-20000, 'Awaryjny zakup nart'); return 'Serwismeni pracowali całą noc – sprzęt gotowy.'; } },
-        { t: 'Skakać na zapasowych nartach', hint: 'forma zawodnika −', fx: (c) => { form(J(c.jid), -2.5); morale(J(c.jid), -4); return 'Zapasowe narty nie są idealne…'; } },
+        { t: 'Kupić i dopasować nowy komplet', cost: () => 20000, pay: 'Awaryjny zakup nart', odds: () => [B(0.7), S('tech')], ok: { hint: 'sprzęt gotowy', fx: () => 'Serwismeni pracowali całą noc – sprzęt gotowy.' }, fail: { hint: 'forma −1', fx: (c) => { form(J(c.jid), -1); return 'Nowe narty nie zostały idealnie dopasowane.'; } } },
+        { t: 'Skakać na zapasowych nartach', odds: () => [B(0.35), S('tech', 0.4)], ok: { hint: 'zapasowe spisują się dobrze', fx: () => 'Zapasowe narty spisują się zaskakująco dobrze.' }, fail: { hint: 'forma −2,5, morale −4', fx: (c) => { form(J(c.jid), -2.5); morale(J(c.jid), -4); return 'Zapasowe narty nie są idealne…'; } } },
       ],
     },
     {
@@ -267,8 +306,8 @@ SJM.EV = (function () {
       title: (c) => `Sesja egzaminacyjna: ${nm(J(c.jid))}`,
       text: (c) => `${nm(J(c.jid))} studiuje i właśnie trwa sesja. Uczelnia nie chce przesunąć egzaminów.`,
       choices: [
-        { t: 'Pozwolić mu zdawać egzaminy', hint: 'zmęczenie +, morale +', fx: (c) => { fatigue(J(c.jid), 15); morale(J(c.jid), 8); return 'Zawodnik zdał wszystkie egzaminy!'; } },
-        { t: 'Interweniować u rektora', hint: 'zarząd −, 70% przesunięcia', fx: (c) => { board(-1); if (chance(0.7)) { morale(J(c.jid), 5); return 'Uczelnia zgodziła się przesunąć egzaminy.'; } fatigue(J(c.jid), 15); return 'Rektor odmówił.'; } },
+        { t: 'Pozwolić mu zdawać egzaminy', hint: 'zmęczenie +15', fx: (c) => { fatigue(J(c.jid), 15); return ''; }, odds: () => [B(0.65)], ok: { hint: 'zdaje (morale +8)', fx: (c) => { morale(J(c.jid), 8); return 'Zawodnik zdał wszystkie egzaminy!'; } }, fail: { hint: 'oblewa (morale −6)', fx: (c) => { morale(J(c.jid), -6); return 'Zawodnik oblał jeden egzamin i jest przybity.'; } } },
+        { t: 'Interweniować u rektora', hint: 'zarząd −1', fx: () => { board(-1); return ''; }, odds: () => [B(0.55), BRD(0.3), POP(0.2)], ok: { hint: 'egzaminy przesunięte (morale +5)', fx: (c) => { morale(J(c.jid), 5); return 'Uczelnia zgodziła się przesunąć egzaminy.'; } }, fail: { hint: 'zmęczenie +15, morale −3', fx: (c) => { fatigue(J(c.jid), 15); morale(J(c.jid), -3); return 'Rektor odmówił – zawodnik zdaje w biegu między konkursami.'; } } },
       ],
     },
     {
@@ -287,8 +326,8 @@ SJM.EV = (function () {
       text: (c) => `${SJM.STAFF_ROLES[c.role].name} ${sName(staff(c.role))} oczekuje podwyżki o 20% (obecnie ${k(staff(c.role).salary)} rocznie). W przeciwnym razie rozważy oferty z zagranicy.`,
       choices: [
         { t: 'Zgodzić się', hint: 'pensja +20%', fx: (c) => { const x = staff(c.role); x.salary = Math.round(x.salary * 1.2 / 1000) * 1000; return 'Umowa aneksowana – zadowolony pracownik zostaje.'; } },
-        { t: 'Negocjować +10%', hint: '65% zgody, inaczej odejdzie', fx: (c) => { const x = staff(c.role); if (chance(0.65)) { x.salary = Math.round(x.salary * 1.1 / 1000) * 1000; return 'Kompromis osiągnięty.'; } return `${sName(x)} odchodzi z federacji. ${staffLeaves(c.role)}`; } },
-        { t: 'Odmówić', hint: '45% że odejdzie', fx: (c) => { const x = staff(c.role); if (chance(0.45)) return `${sName(x)} przyjął ofertę z zagranicy. ${staffLeaves(c.role, false)}`; return 'Został, choć jest niezadowolony.'; } },
+        { t: 'Negocjować +10%', odds: (c) => [B(0.65), F('Pozycja na rynku pracy', -(staff(c.role).quality - 55) / 250), BRD(0.15)], ok: { hint: 'pensja +10%, zostaje', fx: (c) => { const x = staff(c.role); x.salary = Math.round(x.salary * 1.1 / 1000) * 1000; return 'Kompromis osiągnięty.'; } }, fail: { hint: 'odchodzi', fx: (c) => `${sName(staff(c.role))} odchodzi z federacji. ${staffLeaves(c.role)}` } },
+        { t: 'Odmówić', odds: (c) => [B(0.55), F('Pozycja na rynku pracy', -(staff(c.role).quality - 55) / 200)], ok: { hint: 'zostaje bez podwyżki', fx: () => 'Został, choć jest niezadowolony.' }, fail: { hint: 'odchodzi za granicę', fx: (c) => `${sName(staff(c.role))} przyjął ofertę z zagranicy. ${staffLeaves(c.role, false)}` } },
       ],
     },
     {
@@ -297,9 +336,9 @@ SJM.EV = (function () {
       title: (c) => `${natName(c.nat)} chce podkupić ${sName(staff(c.role))}`,
       text: (c) => `Federacja (${natName(c.nat)}) złożyła ofertę naszemu specjaliście (${SJM.STAFF_ROLES[c.role].name}). Oferują wyraźnie wyższą pensję.`,
       choices: [
-        { t: 'Kontroferta (+25% pensji)', hint: 'zostaje, wyższe koszty', fx: (c) => { const x = staff(c.role); x.salary = Math.round(x.salary * 1.25 / 1000) * 1000; return 'Specjalista zostaje u nas.'; } },
-        { t: 'Puścić za odstępne', hint: '+ odstępne, stanowisko wolne', fx: (c) => { const x = staff(c.role); const fee = Math.round(x.salary * 0.8); money(fee, 'Odstępne za ' + sName(x)); return `Otrzymujemy ${k(fee)} odstępnego. ${staffLeaves(c.role, false)}`; } },
-        { t: 'Odwołać się do lojalności', hint: '50/50', fx: (c) => { if (chance(0.5)) return 'Lojalność zwyciężyła – zostaje bez podwyżki!'; return `Niestety, odszedł. ${staffLeaves(c.role, false)}`; } },
+        { t: 'Kontroferta (+25% pensji)', hint: 'pensja +25%', fx: (c) => { const x = staff(c.role); x.salary = Math.round(x.salary * 1.25 / 1000) * 1000; return ''; }, odds: () => [B(0.85)], ok: { hint: 'zostaje', fx: () => 'Specjalista zostaje u nas.' }, fail: { hint: 'i tak odchodzi', fx: (c) => `Mimo podwyżki odszedł – oferta była nie do odrzucenia. ${staffLeaves(c.role, false)}` } },
+        { t: 'Puścić za odstępne', hint: 'odstępne (80% pensji), stanowisko wolne', fx: (c) => { const x = staff(c.role); const fee = Math.round(x.salary * 0.8); money(fee, 'Odstępne za ' + sName(x)); return `Otrzymujemy ${k(fee)} odstępnego. ${staffLeaves(c.role, false)}`; } },
+        { t: 'Odwołać się do lojalności', odds: () => [B(0.4), BRD(0.2), POP(0.2)], ok: { hint: 'zostaje bez podwyżki', fx: () => 'Lojalność zwyciężyła – zostaje bez podwyżki!' }, fail: { hint: 'odchodzi bez odstępnego', fx: (c) => `Niestety, odszedł. ${staffLeaves(c.role, false)}` } },
       ],
     },
     {
@@ -308,7 +347,7 @@ SJM.EV = (function () {
       title: () => 'Nowa metoda treningowa',
       text: (c) => `Asystenci proponują wprowadzenie: ${c.method}. Wymaga to inwestycji i przestawienia planów.`,
       choices: [
-        { t: 'Wdrożyć', hint: '−40 tys. €, 70%: trening +8% przez 12 tyg.', cost: () => 40000, fx: () => { money(-40000, 'Wdrożenie nowej metody'); if (chance(0.7)) { mod('train', 0.08, 12, 'Nowa metoda treningowa'); return 'Metoda się sprawdza – zawodnicy robią szybsze postępy.'; } mod('train', -0.04, 4, 'Nieudany eksperyment'); return 'Eksperyment się nie powiódł i zaburzył cykl treningowy.'; } },
+        { t: 'Wdrożyć', cost: () => 40000, pay: 'Wdrożenie nowej metody', odds: () => [B(0.5), S('coachA', 0.4)], ok: { hint: 'trening +8% (12 tyg.)', fx: () => { mod('train', 0.08, 12, 'Nowa metoda treningowa'); return 'Metoda się sprawdza – zawodnicy robią szybsze postępy.'; } }, fail: { hint: 'trening −4% (4 tyg.)', fx: () => { mod('train', -0.04, 4, 'Nieudany eksperyment'); return 'Eksperyment się nie powiódł i zaburzył cykl treningowy.'; } } },
         { t: 'Zostać przy sprawdzonych metodach', hint: 'brak efektu', fx: () => 'Plan treningowy bez zmian.' },
       ],
     },
@@ -318,8 +357,8 @@ SJM.EV = (function () {
       title: () => 'Fizjoterapeuci przeciążeni',
       text: () => 'Sztab medyczny nie nadąża – wielu zawodników jest zmęczonych lub kontuzjowanych.',
       choices: [
-        { t: 'Zatrudnić dodatkowego fizjoterapeutę na sezon', hint: '−35 tys. €, ryzyko kontuzji −25% (15 tyg.)', cost: () => 35000, fx: () => { money(-35000, 'Dodatkowy fizjoterapeuta'); mod('injury', -0.25, 15, 'Wzmocniony sztab medyczny'); my().forEach((x) => fatigue(x, -8)); return 'Zawodnicy są pod lepszą opieką.'; } },
-        { t: 'Poradzimy sobie', hint: 'ryzyko kontuzji +20% (8 tyg.)', fx: () => { mod('injury', 0.2, 8, 'Przeciążony sztab medyczny'); return 'Sztab pracuje ponad siły…'; } },
+        { t: 'Zatrudnić dodatkowego fizjoterapeutę na sezon', cost: () => 35000, pay: 'Dodatkowy fizjoterapeuta', odds: () => [B(0.7)], ok: { hint: 'ryzyko kontuzji −25% (15 tyg.), zmęczenie −8', fx: () => { mod('injury', -0.25, 15, 'Wzmocniony sztab medyczny'); my().forEach((x) => fatigue(x, -8)); return 'Nowy fizjoterapeuta świetnie się wkomponował.'; } }, fail: { hint: 'ryzyko kontuzji −10% (15 tyg.)', fx: () => { mod('injury', -0.1, 15, 'Wzmocniony sztab medyczny'); return 'Nowy fizjoterapeuta pomaga, ale bez rewelacji.'; } } },
+        { t: 'Poradzimy sobie', odds: () => [B(0.35), S('physio', 0.5)], ok: { hint: 'sztab daje radę', fx: () => 'Sztab medyczny stanął na wysokości zadania.' }, fail: { hint: 'ryzyko kontuzji +20% (8 tyg.)', fx: () => { mod('injury', 0.2, 8, 'Przeciążony sztab medyczny'); return 'Sztab pracuje ponad siły…'; } } },
       ],
     },
     {
@@ -328,7 +367,7 @@ SJM.EV = (function () {
       title: () => 'Innowacja w kombinezonach',
       text: () => `Serwismen ${sName(staff('tech'))} opracował nowy krój kombinezonu, który – jak twierdzi – mieści się w przepisach i daje przewagę w locie.`,
       choices: [
-        { t: 'Wdrożyć', hint: '−50 tys. €, sprzęt + (20 tyg.), ryzyko kontroli FIS', cost: () => 50000, fx: () => { money(-50000, 'Nowe kombinezony'); if (chance(0.82)) { mod('equip', 0.6, 20, 'Nowe kombinezony'); return 'Kombinezony przeszły kontrolę – zawodnicy czują różnicę w locie.'; } mod('dsq', 2.0, 3, 'Kombinezony pod lupą FIS'); board(-4); return 'FIS zakwestionował krój! Przez najbliższe tygodnie grożą nam dyskwalifikacje.'; } },
+        { t: 'Wdrożyć', cost: () => 50000, pay: 'Nowe kombinezony', odds: () => [B(0.6), S('tech', 0.4)], ok: { hint: 'sprzęt +0,6 (20 tyg.)', fx: () => { mod('equip', 0.6, 20, 'Nowe kombinezony'); return 'Kombinezony przeszły kontrolę – zawodnicy czują różnicę w locie.'; } }, fail: { hint: 'ryzyko DSQ +200% (3 tyg.), zarząd −4', fx: () => { mod('dsq', 2.0, 3, 'Kombinezony pod lupą FIS'); board(-4); return 'FIS zakwestionował krój! Przez najbliższe tygodnie grożą nam dyskwalifikacje.'; } } },
         { t: 'Nie ryzykować', hint: 'brak efektu', fx: () => 'Zostajemy przy dotychczasowym sprzęcie.' },
       ],
     },
@@ -338,9 +377,9 @@ SJM.EV = (function () {
       title: () => 'Spór trenerów',
       text: () => `${sName(staff('coachA'))} (kadra A) i ${sName(staff('coachB'))} (kadra B) nie mogą się porozumieć co do kryteriów przesunięć między kadrami.`,
       choices: [
-        { t: 'Mediacja z psychologiem biznesu', hint: '−10 tys. €', cost: () => 10000, fx: () => { money(-10000, 'Mediacje w sztabie'); return 'Trenerzy wypracowali wspólne zasady.'; } },
-        { t: 'Rozstrzygnąć na korzyść trenera głównego', hint: 'trening kadry B −', fx: () => { mod('train', -0.02, 6, 'Zniechęcony trener kadry B'); return 'Trener kadry B czuje się zlekceważony.'; } },
-        { t: 'Zignorować', hint: 'trening −4% (6 tyg.)', fx: () => { mod('train', -0.04, 6, 'Konflikt w sztabie'); return 'Konflikt się tli…'; } },
+        { t: 'Mediacja z psychologiem biznesu', cost: () => 10000, pay: 'Mediacje w sztabie', odds: () => [B(0.7), S('psych', 0.3)], ok: { hint: 'wspólne zasady', fx: () => 'Trenerzy wypracowali wspólne zasady.' }, fail: { hint: 'trening −2% (6 tyg.)', fx: () => { mod('train', -0.02, 6, 'Konflikt w sztabie'); return 'Mediacja nie pomogła – trenerzy ledwo ze sobą rozmawiają.'; } } },
+        { t: 'Rozstrzygnąć na korzyść trenera głównego', odds: () => [B(0.5), S('coachB', 0.2)], ok: { hint: 'trener B akceptuje', fx: () => 'Trener kadry B przyjął decyzję po męsku.' }, fail: { hint: 'trening −3% (8 tyg.)', fx: () => { mod('train', -0.03, 8, 'Zniechęcony trener kadry B'); return 'Trener kadry B czuje się zlekceważony.'; } } },
+        { t: 'Zignorować', odds: () => [B(0.3)], ok: { hint: 'samo się rozejdzie', fx: () => 'Spór sam przycichł.' }, fail: { hint: 'trening −4% (6 tyg.)', fx: () => { mod('train', -0.04, 6, 'Konflikt w sztabie'); return 'Konflikt się tli…'; } } },
       ],
     },
     {
@@ -349,8 +388,8 @@ SJM.EV = (function () {
       title: () => 'Legenda chce pomóc kadrze',
       text: () => 'Były mistrz świata, legenda narodowych skoków, oferuje bezpłatną pomoc jako mentor młodych zawodników. Ma jednak bardzo wyraziste poglądy i lubi media.',
       choices: [
-        { t: 'Przyjąć pomoc', hint: 'psychika kadr +, popularność +, ryzyko medialnych sporów', fx: () => { my().filter((x) => x.group === 'A' || x.group === 'J').forEach((x) => attr(x, 'mental', 1.2)); pop(2); if (chance(0.3)) { board(-3); return 'Mentor pomaga, ale jego wywiady krytykujące federację irytują zarząd.'; } return 'Zawodnicy chłoną wiedzę mistrza.'; } },
-        { t: 'Grzecznie odmówić', hint: 'popularność −', fx: () => { pop(-1); return 'Legenda nie kryje rozczarowania w mediach.'; } },
+        { t: 'Przyjąć pomoc', hint: 'popularność +2', fx: () => { pop(2); return ''; }, odds: () => [B(0.6), BRD(0.2)], ok: { hint: 'psychika kadr A i J +1,2', fx: () => { my().filter((x) => x.group === 'A' || x.group === 'J').forEach((x) => attr(x, 'mental', 1.2)); return 'Zawodnicy chłoną wiedzę mistrza.'; } }, fail: { hint: 'psychika +0,4, zarząd −3 (spory w mediach)', fx: () => { my().filter((x) => x.group === 'A' || x.group === 'J').forEach((x) => attr(x, 'mental', 0.4)); board(-3); return 'Mentor pomaga, ale jego wywiady krytykujące federację irytują zarząd.'; } } },
+        { t: 'Grzecznie odmówić', odds: () => [B(0.5)], ok: { hint: 'legenda rozumie', fx: () => 'Legenda przyjęła odmowę ze zrozumieniem.' }, fail: { hint: 'popularność −2', fx: () => { pop(-2); return 'Legenda nie kryje rozczarowania w mediach.'; } } },
       ],
     },
 
@@ -361,7 +400,7 @@ SJM.EV = (function () {
       title: () => 'Nowy sponsor z warunkami',
       text: (c) => `Duża firma oferuje ${k(c.amount)} wsparcia na ten sezon, pod warunkiem zajęcia co najmniej ${c.target}. miejsca w Pucharze Narodów. W razie porażki zażąda zwrotu połowy kwoty.`,
       choices: [
-        { t: 'Podpisać umowę', hint: `pieniądze teraz, rozliczenie po sezonie`, fx: (c) => { money(c.amount, 'Sponsor (umowa warunkowa)'); atSeasonEnd('sponsor_contract', c); return 'Umowa podpisana. Teraz trzeba dowieźć wynik.'; } },
+        { t: 'Podpisać umowę', hint: 'pieniądze teraz; po sezonie premia za cel albo zwrot połowy', fx: (c) => { money(c.amount, 'Sponsor (umowa warunkowa)'); atSeasonEnd('sponsor_contract', c); return 'Umowa podpisana. Teraz trzeba dowieźć wynik.'; } },
         { t: 'Odrzucić', hint: 'brak ryzyka', fx: () => 'Bezpieczniej bez zobowiązań.' },
       ],
     },
@@ -371,9 +410,9 @@ SJM.EV = (function () {
       title: () => 'Sponsor generalny traci cierpliwość',
       text: () => 'Po słabych wynikach główny sponsor rozważa wycofanie się ze współpracy.',
       choices: [
-        { t: 'Spotkanie i rabat na świadczenia', hint: 'sponsorzy −8% (20 tyg.)', fx: () => { mod('sponsor', -0.08, 20, 'Renegocjowana umowa sponsora'); return 'Sponsor zostaje na gorszych dla nas warunkach.'; } },
-        { t: 'Obiecać poprawę wyników', hint: 'zarząd ocenia obietnicę po sezonie', fx: () => { const e = P().expectation; atSeasonEnd('board_promise', { target: e ? e.nc : 6 }); return 'Sponsor daje nam kredyt zaufania. Zarząd rozliczy tę obietnicę.'; } },
-        { t: 'Pozwolić odejść i szukać nowego', hint: 'sponsorzy −25% (25 tyg.)', fx: () => { mod('sponsor', -0.25, 25, 'Odejście sponsora generalnego'); return 'Sponsor odchodzi. Szukamy następcy.'; } },
+        { t: 'Spotkanie i rabat na świadczenia', odds: () => [B(0.65), POP(0.3)], ok: { hint: 'sponsorzy −8% (20 tyg.)', fx: () => { mod('sponsor', -0.08, 20, 'Renegocjowana umowa sponsora'); return 'Sponsor zostaje na gorszych dla nas warunkach.'; } }, fail: { hint: 'sponsorzy −15% (20 tyg.)', fx: () => { mod('sponsor', -0.15, 20, 'Renegocjowana umowa sponsora'); return 'Sponsor wymusił bardzo duży rabat.'; } } },
+        { t: 'Obiecać poprawę wyników', hint: 'zarząd rozlicza obietnicę po sezonie (+5 albo −8)', fx: () => { const e = P().expectation; atSeasonEnd('board_promise', { target: e ? e.nc : 6 }); return 'Sponsor daje nam kredyt zaufania. Zarząd rozliczy tę obietnicę.'; } },
+        { t: 'Pozwolić odejść i szukać nowego', odds: () => [B(0.3), POP(0.4)], ok: { hint: 'szybko znajdziemy następcę (sponsorzy −8% na 10 tyg.)', fx: () => { mod('sponsor', -0.08, 10, 'Zmiana sponsora generalnego'); return 'Po kilku tygodniach podpisaliśmy umowę z nowym sponsorem.'; } }, fail: { hint: 'sponsorzy −25% (25 tyg.)', fx: () => { mod('sponsor', -0.25, 25, 'Odejście sponsora generalnego'); return 'Sponsor odchodzi, a następcy wciąż nie ma.'; } } },
       ],
     },
     {
@@ -382,7 +421,7 @@ SJM.EV = (function () {
       title: () => 'Dotacja celowa z ministerstwa',
       text: () => 'Ministerstwo sportu proponuje sfinansowanie budowy małej skoczni dla dzieci (K-40). Warunek: obiekt w miejscowości wskazanej przez samorząd.',
       choices: [
-        { t: 'Przyjąć dotację', hint: 'darmowa budowa skoczni K-40', fx: () => { const err = (() => { money(SJM.HILL_TYPES.small.cost, 'Dotacja ministerstwa'); return M.buildHill('small', M.randomHillCity()); })(); return err ? 'Coś poszło nie tak: ' + err : 'Rozpoczęto budowę nowej skoczni dla dzieci.'; } },
+        { t: 'Przyjąć dotację', hint: 'skocznia K-40 bez kosztów budowy (później koszty utrzymania)', odds: () => [B(0.75), BRD(0.2)], ok: { hint: 'budowa rusza', fx: () => { money(SJM.HILL_TYPES.small.cost, 'Dotacja ministerstwa'); const err = M.buildHill('small', M.randomHillCity()); if (err) money(-SJM.HILL_TYPES.small.cost, 'Zwrot dotacji'); return err ? 'Coś poszło nie tak: ' + err : 'Rozpoczęto budowę nowej skoczni dla dzieci.'; } }, fail: { hint: 'ministerstwo wycofuje środki', fx: () => 'Po zmianie ministra dotacja została wstrzymana.' } },
         { t: 'Odmówić', hint: 'brak efektu', fx: () => 'Dotacja trafi do innego związku.' },
       ],
     },
@@ -392,8 +431,8 @@ SJM.EV = (function () {
       title: () => 'Prawa telewizyjne',
       text: (c) => `Platforma streamingowa oferuje ${k(c.amount)} za wyłączność na transmisje mistrzostw kraju i materiały zza kulis. Transmisje będą jednak płatne dla kibiców.`,
       choices: [
-        { t: 'Sprzedać prawa', hint: 'pieniądze, popularność −', fx: (c) => { money(c.amount, 'Prawa TV'); pop(-2); return 'Umowa podpisana.'; } },
-        { t: 'Zostać przy telewizji publicznej', hint: 'popularność +', fx: () => { pop(1); return 'Kibice oglądają za darmo.'; } },
+        { t: 'Sprzedać prawa', hint: 'pieniądze teraz', fx: (c) => { money(c.amount, 'Prawa TV'); return 'Umowa podpisana.'; }, odds: () => [B(0.4), POP(0.3)], ok: { hint: 'popularność −0,5', fx: () => { pop(-0.5); return 'Kibice szybko przyzwyczaili się do platformy.'; } }, fail: { hint: 'popularność −2,5', fx: () => { pop(-2.5); return 'Kibice są oburzeni płatnymi transmisjami.'; } } },
+        { t: 'Zostać przy telewizji publicznej', odds: () => [B(0.55)], ok: { hint: 'popularność +1,5', fx: () => { pop(1.5); return 'Rekordowa oglądalność w otwartej telewizji.'; } }, fail: { hint: 'brak efektu', fx: () => 'Oglądalność bez zmian.' } },
       ],
     },
     {
@@ -402,8 +441,8 @@ SJM.EV = (function () {
       title: () => 'Kibice chcą zrzutki',
       text: () => 'Stowarzyszenie kibiców proponuje zbiórkę internetową na wyjazdy juniorów.',
       choices: [
-        { t: 'Poprzeć zbiórkę', hint: 'pieniądze zależne od popularności', fx: () => { const v = Math.round(P().popularity * 900 / 1000) * 1000; money(v, 'Zbiórka kibiców'); pop(1); return `Zebrano ${k(v)}!`; } },
-        { t: 'Podziękować – to nie wypada', hint: 'zarząd +', fx: () => { board(1); return 'Zarząd uważa, że federacja powinna sama finansować szkolenie.'; } },
+        { t: 'Poprzeć zbiórkę', odds: () => [B(0.55), POP(0.5)], ok: { hint: 'duża kwota (zależna od popularności), popularność +1', fx: () => { const v = Math.round(P().popularity * 900 / 1000) * 1000; money(v, 'Zbiórka kibiców'); pop(1); return `Zebrano ${k(v)}!`; } }, fail: { hint: 'mała kwota, popularność −1', fx: () => { const v = Math.round(P().popularity * 250 / 1000) * 1000; money(v, 'Zbiórka kibiców'); pop(-1); return `Zebrano tylko ${k(v)}. Media piszą o „federacji z wyciągniętą ręką".`; } } },
+        { t: 'Podziękować – to nie wypada', hint: 'zarząd +1', fx: () => { board(1); return 'Zarząd uważa, że federacja powinna sama finansować szkolenie.'; } },
       ],
     },
     {
@@ -412,8 +451,8 @@ SJM.EV = (function () {
       title: () => 'Oferta bukmachera',
       text: (c) => `Firma bukmacherska oferuje ${k(c.amount)} za logo na kombinezonach treningowych. Część środowiska uważa to za kontrowersyjne.`,
       choices: [
-        { t: 'Przyjąć', hint: 'pieniądze, zarząd −, popularność −', fx: (c) => { money(c.amount, 'Sponsor – bukmacher'); board(-4); pop(-2); return 'Pieniądze na koncie, ale media krytykują decyzję.'; } },
-        { t: 'Odrzucić', hint: 'zarząd +', fx: () => { board(2); return 'Zarząd docenia wizerunkowe podejście.'; } },
+        { t: 'Przyjąć', hint: 'pieniądze', fx: (c) => { money(c.amount, 'Sponsor – bukmacher'); return 'Pieniądze na koncie.'; }, odds: () => [B(0.4), POP(0.3)], ok: { hint: 'zarząd −2, popularność −1', fx: () => { board(-2); pop(-1); return 'Krytyka szybko ucichła.'; } }, fail: { hint: 'zarząd −5, popularność −3', fx: () => { board(-5); pop(-3); return 'Media i zarząd ostro krytykują decyzję.'; } } },
+        { t: 'Odrzucić', hint: 'zarząd +1', fx: () => { board(1); return 'Zarząd docenia wizerunkowe podejście.'; } },
       ],
     },
     {
@@ -423,7 +462,7 @@ SJM.EV = (function () {
       text: (c) => `Ministerstwo zapowiada obniżkę dotacji dla związków sportowych o ${c.pct}%.`,
       choices: [
         { t: 'Przyjąć cięcia', hint: 'dotacja −', fx: (c) => { P().grant = Math.round(P().grant * (1 - c.pct / 100) / 1000) * 1000; return 'Dotacja obniżona.'; } },
-        { t: 'Lobbować w ministerstwie', hint: '−15 tys. €, 50% uniknięcia cięć', cost: () => 15000, fx: (c) => { money(-15000, 'Lobbing'); if (chance(0.5)) return 'Udało się obronić budżet skoków!'; P().grant = Math.round(P().grant * (1 - c.pct / 100) / 1000) * 1000; return 'Lobbing nic nie dał – dotacja obniżona.'; } },
+        { t: 'Lobbować w ministerstwie', cost: () => 15000, pay: 'Lobbing', odds: () => [B(0.35), BRD(0.3), POP(0.3)], ok: { hint: 'cięcia nas omijają', fx: () => 'Udało się obronić budżet skoków!' }, fail: { hint: 'dotacja −', fx: (c) => { P().grant = Math.round(P().grant * (1 - c.pct / 100) / 1000) * 1000; return 'Lobbing nic nie dał – dotacja obniżona.'; } } },
         { t: 'Zaoszczędzić na zgrupowaniach zamiast tego', hint: 'trening −5% (15 tyg.), dotacja bez zmian', fx: () => { mod('train', -0.05, 15, 'Okrojone zgrupowania'); return 'Federacja zgłosiła własny plan oszczędności – dotacja pozostaje.'; } },
       ],
     },
@@ -433,8 +472,8 @@ SJM.EV = (function () {
       title: () => 'Premia za podia',
       text: (c) => `Producent sprzętu proponuje ${k(c.amount)} premii za każde podium w Pucharze Świata do końca sezonu – w zamian za logo na kaskach.`,
       choices: [
-        { t: 'Przyjąć', hint: 'premia za każde podium', fx: (c) => { mod('podiumBonus', c.amount, 30, 'Premia sponsora za podia'); return 'Teraz każde podium to dodatkowe pieniądze.'; } },
-        { t: 'Odrzucić (kolizja z obecnym sponsorem)', hint: 'brak efektu', fx: () => 'Bez zmian.' },
+        { t: 'Przyjąć', hint: 'premia za każde podium (30 tyg.)', fx: (c) => { mod('podiumBonus', c.amount, 30, 'Premia sponsora za podia'); return 'Teraz każde podium to dodatkowe pieniądze.'; }, odds: () => [B(0.55), POP(0.2)], ok: { hint: 'sponsor generalny nie protestuje', fx: () => '' }, fail: { hint: 'sponsorzy −5% (15 tyg.) – kolizja logotypów', fx: () => { mod('sponsor', -0.05, 15, 'Kolizja sponsorów'); return 'Sponsor generalny uznał to za naruszenie umowy.'; } } },
+        { t: 'Odrzucić (kolizja z obecnym sponsorem)', hint: 'sponsorzy +2% (10 tyg.)', fx: () => { mod('sponsor', 0.02, 10, 'Lojalność wobec sponsora'); return 'Sponsor generalny docenia lojalność.'; } },
       ],
     },
     {
@@ -443,7 +482,7 @@ SJM.EV = (function () {
       title: () => 'Nowy dostawca kombinezonów',
       text: (c) => `Nowa firma chce zostać dostawcą materiałów na kombinezony i płaci ${k(c.amount)}. Ich materiał nie był jednak testowany w Pucharze Świata.`,
       choices: [
-        { t: 'Zmienić dostawcę', hint: 'pieniądze, sprzęt niepewny', fx: (c) => { money(c.amount, 'Umowa z dostawcą kombinezonów'); if (chance(0.5)) { mod('equip', 0.3, 20, 'Dobry materiał kombinezonów'); return 'Materiał okazał się świetny!'; } mod('equip', -0.4, 20, 'Słabszy materiał kombinezonów'); return 'Materiał jest gorszy od poprzedniego…'; } },
+        { t: 'Zmienić dostawcę', hint: 'pieniądze', fx: (c) => { money(c.amount, 'Umowa z dostawcą kombinezonów'); return ''; }, odds: () => [B(0.45), S('tech', 0.4)], ok: { hint: 'sprzęt +0,3 (20 tyg.)', fx: () => { mod('equip', 0.3, 20, 'Dobry materiał kombinezonów'); return 'Materiał okazał się świetny!'; } }, fail: { hint: 'sprzęt −0,4 (20 tyg.)', fx: () => { mod('equip', -0.4, 20, 'Słabszy materiał kombinezonów'); return 'Materiał jest gorszy od poprzedniego…'; } } },
         { t: 'Zostać przy sprawdzonym', hint: 'brak efektu', fx: () => 'Bez zmian.' },
       ],
     },
@@ -455,8 +494,8 @@ SJM.EV = (function () {
       title: (c) => `Wichura uszkodziła skocznię`,
       text: (c) => `Silny wiatr zerwał siatki ochronne i uszkodził tory najazdowe na skoczni ${hill(c.hid).name} (${hill(c.hid).city}).`,
       choices: [
-        { t: 'Natychmiastowa naprawa', hint: 'koszt, stan bez zmian', cost: (c) => Math.round(SJM.HILL_TYPES[hill(c.hid).type].cost * 0.04), fx: (c) => { const h = hill(c.hid); const v = Math.round(SJM.HILL_TYPES[h.type].cost * 0.04); money(-v, 'Naprawa ' + h.name); return 'Ekipy naprawiły szkody w kilka dni.'; } },
-        { t: 'Naprawić w ramach bieżącego utrzymania', hint: 'stan skoczni −25%', fx: (c) => { const h = hill(c.hid); h.condition = Math.max(0, h.condition - 25); return `Stan techniczny skoczni spadł do ${Math.round(h.condition)}%.`; } },
+        { t: 'Natychmiastowa naprawa', hint: 'stan bez zmian', cost: (c) => Math.round(SJM.HILL_TYPES[hill(c.hid).type].cost * 0.04), pay: 'Naprawa skoczni po wichurze', fx: () => 'Ekipy naprawiły szkody w kilka dni.' },
+        { t: 'Naprawić w ramach bieżącego utrzymania', odds: () => [B(0.45)], ok: { hint: 'stan skoczni −10%', fx: (c) => { const h = hill(c.hid); h.condition = Math.max(0, h.condition - 10); return `Szkody okazały się mniejsze. Stan techniczny: ${Math.round(h.condition)}%.`; } }, fail: { hint: 'stan skoczni −30%', fx: (c) => { const h = hill(c.hid); h.condition = Math.max(0, h.condition - 30); return `Uszkodzenia były poważniejsze, niż się wydawało. Stan techniczny: ${Math.round(h.condition)}%.`; } } },
       ],
     },
     {
@@ -465,8 +504,8 @@ SJM.EV = (function () {
       title: () => 'Awaria wyciągu',
       text: (c) => `Na skoczni ${hill(c.hid).name} zepsuł się wyciąg – zawodnicy wchodzą na górę pieszo.`,
       choices: [
-        { t: 'Pilna naprawa', hint: '−35 tys. €', cost: () => 35000, fx: () => { money(-35000, 'Naprawa wyciągu'); return 'Wyciąg działa.'; } },
-        { t: 'Poczekać na części', hint: 'trening −5% (5 tyg.)', fx: () => { mod('train', -0.05, 5, 'Awaria wyciągu'); return 'Treningi są krótsze i bardziej męczące.'; } },
+        { t: 'Pilna naprawa', cost: () => 35000, pay: 'Naprawa wyciągu', hint: 'wyciąg działa od razu', fx: () => 'Wyciąg działa.' },
+        { t: 'Poczekać na części', odds: () => [B(0.5)], ok: { hint: 'trening −2% (3 tyg.)', fx: () => { mod('train', -0.02, 3, 'Awaria wyciągu'); return 'Części dotarły szybko.'; } }, fail: { hint: 'trening −6% (6 tyg.)', fx: () => { mod('train', -0.06, 6, 'Awaria wyciągu'); return 'Części utknęły u dostawcy – treningi są krótsze i bardziej męczące.'; } } },
       ],
     },
     {
@@ -475,7 +514,7 @@ SJM.EV = (function () {
       title: () => 'Samorząd chce współfinansować modernizację',
       text: (c) => `Władze miasta ${hill(c.hid).city} oferują pokrycie połowy kosztów modernizacji skoczni ${hill(c.hid).name}.`,
       choices: [
-        { t: 'Przyjąć i rozpocząć modernizację', hint: 'połowa kosztów', fx: (c) => { const h = hill(c.hid); const half = Math.round(M.modernCost(h) / 2); money(half, 'Dofinansowanie samorządu'); const err = M.modernize(h.id); if (err) money(-half, 'Zwrot dofinansowania samorządu'); return err ? 'Nie udało się rozpocząć: ' + err : 'Modernizacja ruszyła!'; } },
+        { t: 'Przyjąć i rozpocząć modernizację', hint: 'płacimy połowę kosztów modernizacji', fx: (c) => { const h = hill(c.hid); const half = Math.round(M.modernCost(h) / 2); money(half, 'Dofinansowanie samorządu'); const err = M.modernize(h.id); if (err) money(-half, 'Zwrot dofinansowania samorządu'); return err ? 'Nie udało się rozpocząć: ' + err : 'Modernizacja ruszyła!'; } },
         { t: 'Odłożyć na później', hint: 'brak efektu', fx: () => 'Oferta przepadła.' },
       ],
     },
@@ -485,8 +524,8 @@ SJM.EV = (function () {
       title: () => 'Brak śniegu przed zawodami u nas!',
       text: (c) => `Odwilż zagraża zawodom (${SJM.LEVELS[c.level].name}), które organizujemy w tym tygodniu. Kontrolerzy FIS czekają na decyzję.`,
       choices: [
-        { t: 'Sprowadzić śnieg i lód z magazynów', hint: 'koszt zależny od rangi', cost: (c) => (c.level === 'WC' ? 120000 : 30000), fx: (c) => { money(-(c.level === 'WC' ? 120000 : 30000), 'Przygotowanie skoczni (śnieg)'); pop(1); return 'Skocznia gotowa – zawody się odbędą!'; } },
-        { t: 'Odwołać zawody', hint: 'popularność −, zarząd −', fx: (c) => { const w = upcoming(); w.events = w.events.filter((e) => !(M.hostNationOf(e.hill) === st().nation && e.level === c.level)); pop(-3); board(-3); M.ensureNominations(); return 'Zawody odwołane. Kibice są rozczarowani.'; } },
+        { t: 'Sprowadzić śnieg i lód z magazynów', cost: (c) => (c.level === 'WC' ? 120000 : 30000), pay: 'Przygotowanie skoczni (śnieg)', odds: () => [B(0.8)], ok: { hint: 'zawody się odbędą, popularność +1', fx: () => { pop(1); return 'Skocznia gotowa – zawody się odbędą!'; } }, fail: { hint: 'zawody w trudnych warunkach, popularność −1', fx: () => { pop(-1); return 'Zawody się odbyły, ale na rozmiękłym zeskoku. Kibice narzekali.'; } } },
+        { t: 'Odwołać zawody', hint: 'popularność −3, zarząd −3', fx: (c) => { const w = upcoming(); w.events = w.events.filter((e) => !(M.hostNationOf(e.hill) === st().nation && e.level === c.level)); pop(-3); board(-3); M.ensureNominations(); return 'Zawody odwołane. Kibice są rozczarowani.'; } },
       ],
     },
     {
@@ -495,7 +534,7 @@ SJM.EV = (function () {
       title: (c) => `${c.city} chce mieć skocznię`,
       text: (c) => `Miasto ${c.city} proponuje wspólną budowę średniej skoczni (K-70) – pokryje 40% kosztów.`,
       choices: [
-        { t: 'Wchodzimy w to', hint: `koszt 60% budowy`, cost: () => Math.round(SJM.HILL_TYPES.medium.cost * 0.6), fx: (c) => { money(Math.round(SJM.HILL_TYPES.medium.cost * 0.4), 'Wkład miasta ' + c.city); const err = M.buildHill('medium', c.city); return err ? 'Błąd: ' + err : 'Budowa ruszyła!'; } },
+        { t: 'Wchodzimy w to', hint: 'płacimy 60% kosztów budowy', cost: () => Math.round(SJM.HILL_TYPES.medium.cost * 0.6), pay: false, fx: (c) => { money(Math.round(SJM.HILL_TYPES.medium.cost * 0.4), 'Wkład miasta ' + c.city); const err = M.buildHill('medium', c.city); if (err) money(-Math.round(SJM.HILL_TYPES.medium.cost * 0.4), 'Zwrot wkładu miasta'); return err ? 'Błąd: ' + err : 'Budowa ruszyła!'; } },
         { t: 'Nie teraz', hint: 'brak efektu', fx: () => 'Projekt odłożony.' },
       ],
     },
@@ -506,8 +545,8 @@ SJM.EV = (function () {
       text: (c) => `Mieszkańcy okolic skoczni ${hill(c.hid).name} skarżą się na światła i hałas podczas wieczornych treningów.`,
       choices: [
         { t: 'Ograniczyć wieczorne treningi', hint: 'trening −3% (8 tyg.)', fx: () => { mod('train', -0.03, 8, 'Ograniczone treningi wieczorne'); return 'Mieszkańcy zadowoleni.'; } },
-        { t: 'Ufundować ekrany i festyn', hint: '−15 tys. €, popularność +', cost: () => 15000, fx: () => { money(-15000, 'Festyn dla mieszkańców'); pop(1); return 'Festyn ocieplił relacje z sąsiadami.'; } },
-        { t: 'Zignorować', hint: 'popularność −', fx: () => { pop(-1); return 'Sprawa trafiła do lokalnej prasy.'; } },
+        { t: 'Ufundować ekrany i festyn', cost: () => 15000, pay: 'Festyn dla mieszkańców', odds: () => [B(0.65), POP(0.2)], ok: { hint: 'popularność +1, spokój', fx: () => { pop(1); return 'Festyn ocieplił relacje z sąsiadami.'; } }, fail: { hint: 'trening −2% (6 tyg.)', fx: () => { mod('train', -0.02, 6, 'Ograniczone treningi wieczorne'); return 'Mieszkańcy dalej protestują – część treningów trzeba było przenieść.'; } } },
+        { t: 'Zignorować', odds: () => [B(0.4)], ok: { hint: 'sprawa ucicha', fx: () => 'Skargi ucichły.' }, fail: { hint: 'popularność −2, zarząd −1', fx: () => { pop(-2); board(-1); return 'Sprawa trafiła do lokalnej prasy i radnych.'; } } },
       ],
     },
     {
@@ -516,7 +555,8 @@ SJM.EV = (function () {
       title: () => 'Zużyty igelit',
       text: (c) => `Igelit na skoczni ${hill(c.hid).name} jest mocno zużyty – zawodnicy skarżą się na nierówną nawierzchnię.`,
       choices: [
-        { t: 'Wymienić nawierzchnię', hint: 'koszt', cost: (c) => Math.round(SJM.HILL_TYPES[hill(c.hid).type].cost * 0.06), fx: (c) => { const h = hill(c.hid); money(-Math.round(SJM.HILL_TYPES[h.type].cost * 0.06), 'Wymiana igelitu ' + h.name); h.condition = Math.min(100, h.condition + 5); return 'Nowy igelit położony.'; } },
+        { t: 'Wymienić nawierzchnię', hint: 'stan +5%', cost: (c) => Math.round(SJM.HILL_TYPES[hill(c.hid).type].cost * 0.06), pay: 'Wymiana igelitu', fx: (c) => { const h = hill(c.hid); h.condition = Math.min(100, h.condition + 5); return 'Nowy igelit położony.'; } },
+        { t: 'Łatać i skakać dalej', odds: () => [B(0.5)], ok: { hint: 'jakoś wytrzyma', fx: () => 'Łaty wytrzymały do końca lata.' }, fail: { hint: 'stan −10%, ryzyko kontuzji +10% (8 tyg.)', fx: (c) => { const h = hill(c.hid); h.condition = Math.max(0, h.condition - 10); mod('injury', 0.1, 8, 'Zużyty igelit'); return 'Nierówna nawierzchnia przyczyniła się do kilku groźnych upadków na treningu.'; } } },
         { t: 'Zdjąć igelit', hint: 'skocznia bez treningów latem', fx: (c) => { hill(c.hid).igelit = false; return 'Igelit usunięty – skocznia zimowa.'; } },
       ],
     },
@@ -528,8 +568,8 @@ SJM.EV = (function () {
       title: () => 'Serial dokumentalny o kadrze',
       text: (c) => `Platforma streamingowa chce nakręcić serial dokumentalny o kulisach pracy kadry. Oferują ${k(c.amount)}.`,
       choices: [
-        { t: 'Zgodzić się', hint: 'pieniądze, popularność ++, morale kadry A −', fx: (c) => { money(c.amount, 'Serial dokumentalny'); pop(4); group('A').forEach((x) => morale(x, -4)); return 'Kamery towarzyszą kadrze na każdym kroku.'; } },
-        { t: 'Odmówić', hint: 'spokój w kadrze', fx: () => 'Kadra pracuje w spokoju.' },
+        { t: 'Zgodzić się', hint: 'pieniądze, popularność +3', fx: (c) => { money(c.amount, 'Serial dokumentalny'); pop(3); return 'Kamery towarzyszą kadrze na każdym kroku.'; }, odds: () => [B(0.45), S('psych', 0.4)], ok: { hint: 'morale kadry A −1', fx: () => { group('A').forEach((x) => morale(x, -1)); return 'Zawodnicy szybko przestali zwracać uwagę na kamery.'; } }, fail: { hint: 'morale kadry A −6', fx: () => { group('A').forEach((x) => morale(x, -6)); return 'Kamery męczą zawodników, w szatni robi się nerwowo.'; } } },
+        { t: 'Odmówić', hint: 'brak efektu', fx: () => 'Kadra pracuje w spokoju.' },
       ],
     },
     {
@@ -538,9 +578,9 @@ SJM.EV = (function () {
       title: () => 'Kibice niezadowoleni',
       text: () => 'Po serii słabych wyników kibice protestują w mediach społecznościowych. Hasztag z żądaniem zmian jest na topie.',
       choices: [
-        { t: 'Konferencja prasowa i plan naprawczy', hint: 'popularność +, zarząd +', fx: () => { pop(2); board(2); return 'Szczere wystąpienie uspokoiło nastroje.'; } },
-        { t: 'Zrzucić winę na zawodników', hint: 'zarząd +, morale kadry −−', fx: () => { board(1); group('A').forEach((x) => morale(x, -10)); return 'Zawodnicy czują się zdradzeni.'; } },
-        { t: 'Przeczekać', hint: 'popularność −', fx: () => { pop(-3); return 'Burza w mediach trwa.'; } },
+        { t: 'Konferencja prasowa i plan naprawczy', odds: () => [B(0.5), POP(0.3), BRD(0.2)], ok: { hint: 'popularność +2, zarząd +2', fx: () => { pop(2); board(2); return 'Szczere wystąpienie uspokoiło nastroje.'; } }, fail: { hint: 'popularność −1', fx: () => { pop(-1); return 'Konferencję uznano za puste słowa.'; } } },
+        { t: 'Zrzucić winę na zawodników', hint: 'zarząd +1, morale kadry A −10', fx: () => { board(1); group('A').forEach((x) => morale(x, -10)); return 'Zawodnicy czują się zdradzeni.'; } },
+        { t: 'Przeczekać', odds: () => [B(0.35)], ok: { hint: 'burza mija', fx: () => 'Po dobrym konkursie wszyscy zapomnieli o proteście.' }, fail: { hint: 'popularność −3', fx: () => { pop(-3); return 'Burza w mediach trwa.'; } } },
       ],
     },
     {
@@ -549,7 +589,7 @@ SJM.EV = (function () {
       title: () => 'Dzień otwarty na skoczni',
       text: () => 'Marketing proponuje zorganizowanie dnia otwartego: autografy, pokazowe skoki, konkurs dla dzieci.',
       choices: [
-        { t: 'Organizujemy!', hint: '−12 tys. €, popularność +, więcej talentów', cost: () => 12000, fx: () => { money(-12000, 'Dzień otwarty'); pop(2); P().youthBonus = (P().youthBonus || 0) + 1; return 'Tłumy dzieci na skoczni! Kilkoro z nich zapisało się do klubów.'; } },
+        { t: 'Organizujemy!', cost: () => 12000, pay: 'Dzień otwarty', hint: 'popularność +1', fx: () => { pop(1); return 'Tłumy dzieci na skoczni!'; }, odds: () => [B(0.4), POP(0.3), S('scout', 0.2)], ok: { hint: 'więcej talentów w naborze', fx: () => { P().youthBonus = (P().youthBonus || 0) + 1; return 'Kilkoro dzieci zapisało się do klubów.'; } }, fail: { hint: 'bez nowych zapisów', fx: () => 'Dzieci się bawiły, ale do klubów nikt się nie zapisał.' } },
         { t: 'Nie w tym roku', hint: 'brak efektu', fx: () => 'Może następnym razem.' },
       ],
     },
@@ -559,8 +599,8 @@ SJM.EV = (function () {
       title: () => 'Przeciek z federacji',
       text: () => 'Dziennikarz opublikował wewnętrzną korespondencję o planach budżetowych federacji. Ktoś ze sztabu rozmawia z mediami.',
       choices: [
-        { t: 'Wewnętrzne śledztwo', hint: 'zarząd +, morale sztabu −', fx: () => { board(2); mod('train', -0.02, 4, 'Atmosfera podejrzliwości'); return 'Atmosfera w sztabie jest napięta, ale zarząd docenia działania.'; } },
-        { t: 'Zdementować i zapomnieć', hint: 'popularność −', fx: () => { pop(-1); return 'Sprawa przycichła.'; } },
+        { t: 'Wewnętrzne śledztwo', hint: 'trening −2% (4 tyg.) – atmosfera podejrzliwości', fx: () => { mod('train', -0.02, 4, 'Atmosfera podejrzliwości'); return ''; }, odds: () => [B(0.5)], ok: { hint: 'źródło wykryte, zarząd +3', fx: () => { board(3); return 'Źródło przecieku wykryte. Zarząd docenia działania.'; } }, fail: { hint: 'nic nie wykryto, zarząd −1', fx: () => { board(-1); return 'Śledztwo nic nie dało, a atmosfera w sztabie się popsuła.'; } } },
+        { t: 'Zdementować i zapomnieć', odds: () => [B(0.5), POP(0.2)], ok: { hint: 'sprawa przycicha', fx: () => 'Sprawa przycichła.' }, fail: { hint: 'popularność −2', fx: () => { pop(-2); return 'Kolejne przecieki podważyły dementi.'; } } },
       ],
     },
 
@@ -571,8 +611,8 @@ SJM.EV = (function () {
       title: () => 'FIS zaostrza kontrole sprzętu',
       text: () => 'Kontrolerzy FIS zapowiadają skanowanie 3D kombinezonów przed każdym konkursem.',
       choices: [
-        { t: 'Zainwestować w własny skaner', hint: '−30 tys. €, ryzyko DSQ −60% (20 tyg.)', cost: () => 30000, fx: () => { money(-30000, 'Skaner kombinezonów'); mod('dsq', -0.6, 20, 'Własny skaner kombinezonów'); return 'Każdy kombinezon sprawdzamy przed oddaniem do kontroli.'; } },
-        { t: 'Nic nie zmieniać', hint: 'ryzyko DSQ +50% (8 tyg.)', fx: () => { mod('dsq', 0.5, 8, 'Zaostrzone kontrole FIS'); return 'Liczymy, że nasi serwismeni dadzą radę.'; } },
+        { t: 'Zainwestować w własny skaner', cost: () => 30000, pay: 'Skaner kombinezonów', hint: 'ryzyko DSQ −60% (20 tyg.)', fx: () => { mod('dsq', -0.6, 20, 'Własny skaner kombinezonów'); return 'Każdy kombinezon sprawdzamy przed oddaniem do kontroli.'; } },
+        { t: 'Nic nie zmieniać', odds: () => [B(0.45), S('tech', 0.5)], ok: { hint: 'serwismeni dają radę', fx: () => 'Serwismeni poradzili sobie bez skanera.' }, fail: { hint: 'ryzyko DSQ +50% (8 tyg.)', fx: () => { mod('dsq', 0.5, 8, 'Zaostrzone kontrole FIS'); return 'Kontrolerzy coraz częściej mają zastrzeżenia do naszych kombinezonów.'; } } },
       ],
     },
     {
@@ -581,8 +621,8 @@ SJM.EV = (function () {
       title: (c) => `Kontrola antydopingowa: ${nm(J(c.jid))}`,
       text: (c) => `${nm(J(c.jid))} zażył lek na przeziębienie bez konsultacji z lekarzem kadry. Wynik kontroli wymaga wyjaśnień.`,
       choices: [
-        { t: 'Zatrudnić prawnika i eksperta', hint: '−25 tys. €, sprawa wyjaśniona', cost: () => 25000, fx: (c) => { money(-25000, 'Obsługa prawna'); morale(J(c.jid), -3); return 'Komisja uznała wyjaśnienia – zawodnik oczyszczony.'; } },
-        { t: 'Współpracować bez prawnika', hint: '70% oczyszczenia', fx: (c) => { const j = J(c.jid); if (chance(0.7)) return 'Sprawa wyjaśniona – zawodnik oczyszczony.'; suspend(j, 6); board(-6); pop(-3); return 'Zawodnik został zawieszony na 6 tygodni. Duży cios wizerunkowy.'; } },
+        { t: 'Zatrudnić prawnika i eksperta', cost: () => 25000, pay: 'Obsługa prawna', odds: () => [B(0.9)], ok: { hint: 'oczyszczony (morale −3)', fx: (c) => { morale(J(c.jid), -3); return 'Komisja uznała wyjaśnienia – zawodnik oczyszczony.'; } }, fail: { hint: 'zawieszenie 2 tyg.', fx: (c) => { suspend(J(c.jid), 2); return 'Mimo starań prawnika – krótkie zawieszenie.'; } } },
+        { t: 'Współpracować bez prawnika', odds: () => [B(0.6), S('physio', 0.2)], ok: { hint: 'oczyszczony', fx: () => 'Sprawa wyjaśniona – zawodnik oczyszczony.' }, fail: { hint: 'zawieszenie 6 tyg., zarząd −6, popularność −3', fx: (c) => { suspend(J(c.jid), 6); board(-6); pop(-3); return 'Zawodnik został zawieszony na 6 tygodni. Duży cios wizerunkowy.'; } } },
       ],
     },
     {
@@ -595,8 +635,8 @@ SJM.EV = (function () {
       title: (c) => `Dyskwalifikacja ${nm(J(c.jid))}`,
       text: (c) => `${nm(J(c.jid))} został zdyskwalifikowany za nieprzepisowy kombinezon. Zawodnik twierdzi, że pomiar był błędny.`,
       choices: [
-        { t: 'Złożyć oficjalny protest', hint: '−5 tys. €, morale +, zarząd ±', cost: () => 5000, fx: (c) => { money(-5000, 'Opłata protestowa'); morale(J(c.jid), 6); if (chance(0.25)) { board(2); return 'FIS przyznał, że procedura miała usterki – wynik nie zostanie zmieniony, ale kontrolerzy dostali upomnienie.'; } return 'Protest odrzucony.'; } },
-        { t: 'Przyjąć decyzję i wyciągnąć wnioski', hint: 'ryzyko DSQ −30% (10 tyg.)', fx: () => { mod('dsq', -0.3, 10, 'Lekcja po dyskwalifikacji'); return 'Serwismeni jeszcze dokładniej sprawdzają sprzęt.'; } },
+        { t: 'Złożyć oficjalny protest', cost: () => 5000, pay: 'Opłata protestowa', hint: 'morale zawodnika +6', fx: (c) => { morale(J(c.jid), 6); return ''; }, odds: () => [B(0.2), BRD(0.2)], ok: { hint: 'upomnienie dla kontrolerów, zarząd +2', fx: () => { board(2); return 'FIS przyznał, że procedura miała usterki – wynik nie zostanie zmieniony, ale kontrolerzy dostali upomnienie.'; } }, fail: { hint: 'protest odrzucony', fx: () => 'Protest odrzucony.' } },
+        { t: 'Przyjąć decyzję i wyciągnąć wnioski', hint: 'ryzyko DSQ −30% (10 tyg.), morale zawodnika −3', fx: (c) => { mod('dsq', -0.3, 10, 'Lekcja po dyskwalifikacji'); morale(J(c.jid), -3); return 'Serwismeni jeszcze dokładniej sprawdzają sprzęt.'; } },
       ],
     },
     // odwołanie konkursu z powodu wiatru: losowane dopiero w dniu zawodów (M.playWeek), nie z wyprzedzeniem
@@ -608,7 +648,7 @@ SJM.EV = (function () {
       title: (c) => `Zaproszenie na wspólny obóz (${natName(c.nat)})`,
       text: (c) => `Kadra (${natName(c.nat)}) zaprasza nas na wspólne zgrupowanie. Możliwość podpatrzenia metod najlepszych.`,
       choices: [
-        { t: 'Jedziemy', hint: '−35 tys. €, trening kadry +6% (6 tyg.), forma +', cost: () => 35000, fx: () => { money(-35000, 'Wspólny obóz'); mod('train', 0.06, 6, 'Wnioski ze wspólnego obozu'); group('A').forEach((x) => form(x, 1)); return 'Obóz był bardzo owocny.'; } },
+        { t: 'Jedziemy', cost: () => 35000, pay: 'Wspólny obóz', odds: () => [B(0.55), S('coachA')], ok: { hint: 'trening +6% (6 tyg.), forma kadry A +1', fx: () => { mod('train', 0.06, 6, 'Wnioski ze wspólnego obozu'); group('A').forEach((x) => form(x, 1)); return 'Obóz był bardzo owocny.'; } }, fail: { hint: 'trening +2% (6 tyg.)', fx: () => { mod('train', 0.02, 6, 'Wnioski ze wspólnego obozu'); return 'Gospodarze pilnie strzegli swoich tajemnic.'; } } },
         { t: 'Odmówić – mamy własny plan', hint: 'brak efektu', fx: () => 'Trenujemy po swojemu.' },
       ],
     },
@@ -618,7 +658,7 @@ SJM.EV = (function () {
       title: () => 'Obóz wysokogórski',
       text: () => 'Trener przygotowania motorycznego proponuje trzytygodniowy obóz wysokogórski dla kadry A i B.',
       choices: [
-        { t: 'Zorganizować', hint: '−60 tys. €, motoryka kadry A/B +', cost: () => 60000, fx: () => { money(-60000, 'Obóz wysokogórski'); my().filter((x) => x.group === 'A' || x.group === 'B').forEach((x) => attr(x, 'power', U.rand() * 1.5 + 0.5)); return 'Zawodnicy wrócili silniejsi.'; } },
+        { t: 'Zorganizować', cost: () => 60000, pay: 'Obóz wysokogórski', hint: 'zmęczenie kadry A/B +10', fx: () => { my().filter((x) => x.group === 'A' || x.group === 'B').forEach((x) => fatigue(x, 10)); return ''; }, odds: () => [B(0.6), S('physio', 0.3)], ok: { hint: 'motoryka kadry A/B +0,5…2', fx: () => { my().filter((x) => x.group === 'A' || x.group === 'B').forEach((x) => attr(x, 'power', U.rand() * 1.5 + 0.5)); return 'Zawodnicy wrócili silniejsi.'; } }, fail: { hint: 'motoryka +0,3, zmęczenie +15', fx: () => { my().filter((x) => x.group === 'A' || x.group === 'B').forEach((x) => { attr(x, 'power', 0.3); fatigue(x, 15); }); return 'Zawodnicy źle znieśli wysokość – wrócili przetrenowani.'; } } },
         { t: 'Zrezygnować', hint: 'brak efektu', fx: () => 'Trening w kraju.' },
       ],
     },
@@ -628,7 +668,7 @@ SJM.EV = (function () {
       title: () => 'Wynajem tunelu aerodynamicznego',
       text: () => 'Nie mamy własnego tunelu. Ośrodek za granicą oferuje tygodniową sesję dla kadry A.',
       choices: [
-        { t: 'Wynająć', hint: '−45 tys. €, lot kadry A +', cost: () => 45000, fx: () => { money(-45000, 'Wynajem tunelu'); group('A').forEach((x) => { attr(x, 'flight', U.rand() + 0.6); attr(x, 'flying', 0.5); }); return 'Pozycje w locie są wyraźnie lepsze.'; } },
+        { t: 'Wynająć', cost: () => 45000, pay: 'Wynajem tunelu', odds: () => [B(0.6), S('tech', 0.3)], ok: { hint: 'lot kadry A +0,6…1,6, loty +0,5', fx: () => { group('A').forEach((x) => { attr(x, 'flight', U.rand() + 0.6); attr(x, 'flying', 0.5); }); return 'Pozycje w locie są wyraźnie lepsze.'; } }, fail: { hint: 'lot kadry A +0,3', fx: () => { group('A').forEach((x) => attr(x, 'flight', 0.3)); return 'Sesja była za krótka, by coś zmienić.'; } } },
         { t: 'Odpuścić', hint: 'brak efektu', fx: () => 'Bez tunelu w tym roku.' },
       ],
     },
@@ -640,7 +680,7 @@ SJM.EV = (function () {
       title: () => 'Szkoła Mistrzostwa Sportowego',
       text: () => 'Dyrektor szkoły sportowej proponuje utworzenie klasy skoków narciarskich ze wspólnym finansowaniem.',
       choices: [
-        { t: 'Podpisać porozumienie', hint: '−50 tys. €, więcej talentów w naborze', cost: () => 50000, fx: () => { money(-50000, 'Klasa sportowa'); P().youthBonus = (P().youthBonus || 0) + 2; return 'Od września rusza klasa skoczków!'; } },
+        { t: 'Podpisać porozumienie', cost: () => 50000, pay: 'Klasa sportowa', odds: () => [B(0.65), S('scout', 0.3)], ok: { hint: 'dużo więcej talentów w naborze (+2)', fx: () => { P().youthBonus = (P().youthBonus || 0) + 2; return 'Od września rusza klasa skoczków – chętnych jest więcej niż miejsc!'; } }, fail: { hint: 'trochę więcej talentów (+1)', fx: () => { P().youthBonus = (P().youthBonus || 0) + 1; return 'Klasa ruszyła, ale z niepełnym składem.'; } } },
         { t: 'Nie teraz', hint: 'brak efektu', fx: () => 'Może w przyszłości.' },
       ],
     },
@@ -650,8 +690,8 @@ SJM.EV = (function () {
       title: () => 'Skarga rodziców juniorów',
       text: () => `Rodzice juniorów skarżą się, że trener ${sName(staff('coachJ'))} stosuje zbyt surowe metody.`,
       choices: [
-        { t: 'Poprzeć trenera', hint: 'morale juniorów −', fx: () => { group('J').forEach((x) => morale(x, -5)); return 'Trener ma pełne wsparcie.'; } },
-        { t: 'Spotkanie i złagodzenie metod', hint: 'morale juniorów +, trening juniorów nieco wolniejszy', fx: () => { group('J').forEach((x) => morale(x, 6)); mod('train', -0.01, 8, 'Łagodniejsze treningi juniorów'); return 'Rodzice zadowoleni.'; } },
+        { t: 'Poprzeć trenera', hint: 'morale juniorów −5', fx: () => { group('J').forEach((x) => morale(x, -5)); return 'Trener ma pełne wsparcie.'; }, odds: () => [B(0.5)], ok: { hint: 'trening +1% (8 tyg.)', fx: () => { mod('train', 0.01, 8, 'Wymagający trener juniorów'); return 'Surowe metody przynoszą efekty.'; } }, fail: { hint: 'popularność −1,5', fx: () => { pop(-1.5); return 'Rodzice poszli ze sprawą do mediów.'; } } },
+        { t: 'Spotkanie i złagodzenie metod', hint: 'morale juniorów +6', fx: () => { group('J').forEach((x) => morale(x, 6)); return 'Rodzice zadowoleni.'; }, odds: () => [B(0.5), S('coachJ')], ok: { hint: 'trening bez strat', fx: () => 'Trener znalazł złoty środek.' }, fail: { hint: 'trening −2% (8 tyg.)', fx: () => { mod('train', -0.02, 8, 'Łagodniejsze treningi juniorów'); return 'Treningi juniorów straciły intensywność.'; } } },
       ],
     },
     {
@@ -660,8 +700,8 @@ SJM.EV = (function () {
       title: () => 'Cykl zawodów dla dzieci',
       text: () => 'Lokalne kluby proponują ogólnokrajowy cykl zawodów dla dzieci pod patronatem federacji.',
       choices: [
-        { t: 'Ufundować cykl', hint: '−25 tys. €, popularność +, więcej talentów', cost: () => 25000, fx: () => { money(-25000, 'Puchar dzieci'); pop(1); P().youthBonus = (P().youthBonus || 0) + 1; return 'Setki dzieci na starcie!'; } },
-        { t: 'Tylko patronat', hint: 'popularność +', fx: () => { pop(0.5); return 'Patronat przyznany.'; } },
+        { t: 'Ufundować cykl', cost: () => 25000, pay: 'Puchar dzieci', hint: 'popularność +1', fx: () => { pop(1); return 'Setki dzieci na starcie!'; }, odds: () => [B(0.55), POP(0.2)], ok: { hint: 'więcej talentów w naborze', fx: () => { P().youthBonus = (P().youthBonus || 0) + 1; return 'Kluby notują wysyp zapisów.'; } }, fail: { hint: 'bez wpływu na nabór', fx: () => 'Na nabór to się jednak nie przełożyło.' } },
+        { t: 'Tylko patronat', odds: () => [B(0.5)], ok: { hint: 'popularność +0,5', fx: () => { pop(0.5); return 'Patronat przyznany, zawody udane.'; } }, fail: { hint: 'popularność −0,5', fx: () => { pop(-0.5); return 'Zawody pod naszym logo były źle zorganizowane.'; } } },
       ],
     },
     {
@@ -670,8 +710,8 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} zaproszony do zagranicznej akademii`,
       text: (c) => `Renomowana akademia (${natName(c.nat)}) chce przyjąć ${nm(J(c.jid))} na rok szkolenia. Świetna okazja – ale istnieje ryzyko, że zawodnik zostanie tam na stałe.`,
       choices: [
-        { t: 'Wysłać go', hint: 'cechy ++, ryzyko utraty zawodnika', fx: (c) => { const j = J(c.jid); attrsAll(j, 2); j.pot = Math.min(99, j.pot + 1); if (chance(0.15)) { j.nation = c.nat; j.group = null; return `Po roku ${nm(j)} zdecydował się zostać i skakać dla kraju: ${natName(c.nat)}…`; } return 'Junior zrobił ogromne postępy i wraca do kraju.'; } },
-        { t: 'Zostaje w kraju', hint: 'brak ryzyka', fx: () => 'Szkolimy go u siebie.' },
+        { t: 'Wysłać go', hint: 'wszystkie cechy +2, potencjał +1', fx: (c) => { const j = J(c.jid); attrsAll(j, 2); j.pot = Math.min(99, j.pot + 1); return ''; }, odds: (c) => [B(0.8), MOR(J(c.jid), 0.3)], ok: { hint: 'wraca do kraju', fx: () => 'Junior zrobił ogromne postępy i wraca do kraju.' }, fail: { hint: 'zostaje tam i zmienia barwy', fx: (c) => { const j = J(c.jid); j.nation = c.nat; j.group = null; return `Po roku ${nm(j)} zdecydował się zostać i skakać dla kraju: ${natName(c.nat)}…`; } } },
+        { t: 'Zostaje w kraju', odds: (c) => [B(0.5), MOR(J(c.jid))], ok: { hint: 'akceptuje', fx: () => 'Szkolimy go u siebie.' }, fail: { hint: 'morale −8', fx: (c) => { morale(J(c.jid), -8); return 'Junior ma żal o straconą szansę.'; } } },
       ],
     },
 
@@ -682,8 +722,8 @@ SJM.EV = (function () {
       title: () => 'Prośba prezesa',
       text: () => 'Prezes federacji sugeruje zatrudnienie swojego znajomego jako „koordynatora ds. logistyki". Kompetencje kandydata są… dyskusyjne.',
       choices: [
-        { t: 'Zatrudnić', hint: '−30 tys. €, zarząd ++', cost: () => 30000, fx: () => { money(-30000, 'Koordynator logistyki'); board(6); return 'Prezes jest bardzo zadowolony.'; } },
-        { t: 'Odmówić', hint: 'zarząd −−', fx: () => { board(-6); return 'Prezes przyjął odmowę z kamienną twarzą.'; } },
+        { t: 'Zatrudnić', cost: () => 30000, pay: 'Koordynator logistyki', odds: () => [B(0.7)], ok: { hint: 'zarząd +6', fx: () => { board(6); return 'Prezes jest bardzo zadowolony.'; } }, fail: { hint: 'zarząd +2, popularność −1 (kompromitacja)', fx: () => { board(2); pop(-1); return 'Koordynator pomylił terminy wyjazdu – media się śmieją.'; } } },
+        { t: 'Odmówić', odds: () => [B(0.3), BRD(0.4)], ok: { hint: 'zarząd −1', fx: () => { board(-1); return 'Prezes przyjął odmowę ze zrozumieniem.'; } }, fail: { hint: 'zarząd −6', fx: () => { board(-6); return 'Prezes przyjął odmowę z kamienną twarzą.'; } } },
       ],
     },
     {
@@ -692,8 +732,8 @@ SJM.EV = (function () {
       title: () => 'Posiedzenie zarządu w połowie sezonu',
       text: (c) => `Zarząd analizuje wyniki: obecnie ${c.rank}. miejsce w Pucharze Narodów (cel: ${c.target}.). ${c.rank <= c.target ? 'Członkowie zarządu są zadowoleni.' : 'Atmosfera jest napięta.'}`,
       choices: [
-        { t: 'Złożyć obietnicę realizacji celu', hint: 'zarząd + teraz, rozliczenie po sezonie', fx: (c) => { board(3); atSeasonEnd('board_promise', { target: c.target }); return 'Zarząd trzyma Cię za słowo.'; } },
-        { t: 'Przedstawić długofalowy plan rozwoju', hint: 'zarząd + (mniej)', fx: () => { board(1); return 'Zarząd docenia wizję, ale oczekuje wyników.'; } },
+        { t: 'Złożyć obietnicę realizacji celu', hint: 'zarząd +3 teraz; po sezonie +5 albo −8', fx: (c) => { board(3); atSeasonEnd('board_promise', { target: c.target }); return 'Zarząd trzyma Cię za słowo.'; } },
+        { t: 'Przedstawić długofalowy plan rozwoju', odds: () => [B(0.5), BRD(0.3)], ok: { hint: 'zarząd +2', fx: () => { board(2); return 'Zarząd docenia wizję.'; } }, fail: { hint: 'zarząd −1', fx: () => { board(-1); return 'Zarząd oczekuje wyników, nie prezentacji.'; } } },
       ],
     },
     {
@@ -702,8 +742,8 @@ SJM.EV = (function () {
       title: () => 'Wybory w federacji',
       text: () => 'Zbliżają się wybory prezesa federacji. Obecny prezes oczekuje poparcia, kontrkandydat obiecuje zwiększenie budżetu na skoki.',
       choices: [
-        { t: 'Poprzeć obecnego prezesa', hint: '60% wygra: zarząd ++, inaczej −−', fx: () => { if (chance(0.6)) { board(8); return 'Prezes wygrał wybory i pamięta o Twoim wsparciu.'; } board(-10); return 'Wygrał kontrkandydat – nowy zarząd patrzy na Ciebie nieufnie.'; } },
-        { t: 'Poprzeć kontrkandydata', hint: '40% wygra: budżet +10%, inaczej zarząd −−', fx: () => { if (chance(0.4)) { P().grant = Math.round(P().grant * 1.1 / 1000) * 1000; board(5); return 'Nowy prezes zwiększył budżet skoków o 10%!'; } board(-12); return 'Twój kandydat przegrał. Obecny prezes tego nie zapomni.'; } },
+        { t: 'Poprzeć obecnego prezesa', odds: () => [B(0.55), BRD(0.3)], ok: { hint: 'zarząd +8', fx: () => { board(8); return 'Prezes wygrał wybory i pamięta o Twoim wsparciu.'; } }, fail: { hint: 'zarząd −10', fx: () => { board(-10); return 'Wygrał kontrkandydat – nowy zarząd patrzy na Ciebie nieufnie.'; } } },
+        { t: 'Poprzeć kontrkandydata', odds: () => [B(0.4), POP(0.3)], ok: { hint: 'budżet +10%, zarząd +5', fx: () => { P().grant = Math.round(P().grant * 1.1 / 1000) * 1000; board(5); return 'Nowy prezes zwiększył budżet skoków o 10%!'; } }, fail: { hint: 'zarząd −12', fx: () => { board(-12); return 'Twój kandydat przegrał. Obecny prezes tego nie zapomni.'; } } },
         { t: 'Zachować neutralność', hint: 'brak efektu', fx: () => 'Skupiasz się na sporcie.' },
       ],
     },
@@ -715,8 +755,8 @@ SJM.EV = (function () {
       title: (c) => `Zwycięstwo ${nm(J(c.jid))} – kraj oszalał!`,
       text: (c) => `Po wygranej w konkursie ${c.ev} telefony się urywają: wywiady, programy śniadaniowe, sponsorzy. Trener prosi o spokój przed kolejnymi zawodami.`,
       choices: [
-        { t: 'Tournée medialne', hint: '+20 tys. €, popularność ++, zmęczenie +', fx: (c) => { money(20000, 'Wywiady i reklamy po zwycięstwie'); pop(3); fatigue(J(c.jid), 12); return 'Zwycięzca jest wszędzie – w telewizji, radiu i na billboardach.'; } },
-        { t: 'Odciąć zawodnika od mediów', hint: 'forma +, morale +', fx: (c) => { form(J(c.jid), 1); morale(J(c.jid), 5); pop(0.5); return 'Pełne skupienie na kolejnych konkursach.'; } },
+        { t: 'Tournée medialne', hint: '+20 tys. €, popularność +3', fx: () => { money(20000, 'Wywiady i reklamy po zwycięstwie'); pop(3); return 'Zwycięzca jest wszędzie – w telewizji, radiu i na billboardach.'; }, odds: (c) => [B(0.45), S('physio', 0.3), MEN(J(c.jid), 0.3)], ok: { hint: 'zmęczenie +6', fx: (c) => { fatigue(J(c.jid), 6); return 'Zawodnik dobrze zniósł medialny maraton.'; } }, fail: { hint: 'zmęczenie +15, forma −1', fx: (c) => { fatigue(J(c.jid), 15); form(J(c.jid), -1); return 'Maraton wywiadów wyraźnie go zmęczył.'; } } },
+        { t: 'Odciąć zawodnika od mediów', hint: 'popularność +0,5', fx: () => { pop(0.5); return ''; }, odds: (c) => [B(0.55), MEN(J(c.jid))], ok: { hint: 'forma +1, morale +5', fx: (c) => { form(J(c.jid), 1); morale(J(c.jid), 5); return 'Pełne skupienie na kolejnych konkursach.'; } }, fail: { hint: 'morale +1', fx: (c) => { morale(J(c.jid), 1); return 'Zawodnik czuje się odcięty od swojego sukcesu.'; } } },
       ],
     },
     {
@@ -732,8 +772,8 @@ SJM.EV = (function () {
       title: () => 'Medaliści wracają do kraju',
       text: (c) => `Nasi skoczkowie wywalczyli ${c.n} ${c.n === 1 ? 'medal' : 'medale'}${c.gold ? `, w tym ${c.gold} złot${c.gold === 1 ? 'y' : 'e'}` : ''}! Ministerstwo przyznaje nagrody, a miasta chcą organizować powitania.`,
       choices: [
-        { t: 'Wielka feta z kibicami', hint: 'premia z ministerstwa, popularność ++, zmęczenie kadry A +', fx: (c) => { money(30000 * c.n + 40000 * c.gold, 'Nagroda ministerstwa za medale'); pop(3); group('A').forEach((x) => fatigue(x, 10)); return 'Tysiące kibiców na powitaniu!'; } },
-        { t: 'Skromne przyjęcie, sezon trwa', hint: 'premia z ministerstwa, forma kadry A +', fx: (c) => { money(30000 * c.n + 40000 * c.gold, 'Nagroda ministerstwa za medale'); group('A').forEach((x) => form(x, 0.8)); return 'Zawodnicy szybko wrócili do treningów.'; } },
+        { t: 'Wielka feta z kibicami', hint: 'premia z ministerstwa, popularność +3', fx: (c) => { money(30000 * c.n + 40000 * c.gold, 'Nagroda ministerstwa za medale'); pop(3); return 'Tysiące kibiców na powitaniu!'; }, odds: () => [B(0.5), S('physio', 0.3)], ok: { hint: 'zmęczenie kadry A +4', fx: () => { group('A').forEach((x) => fatigue(x, 4)); return 'Zawodnicy szybko wrócili do rytmu.'; } }, fail: { hint: 'zmęczenie kadry A +12', fx: () => { group('A').forEach((x) => fatigue(x, 12)); return 'Feta trwała za długo – kadra jest wyraźnie zmęczona.'; } } },
+        { t: 'Skromne przyjęcie, sezon trwa', hint: 'premia z ministerstwa', fx: (c) => { money(30000 * c.n + 40000 * c.gold, 'Nagroda ministerstwa za medale'); return ''; }, odds: () => [B(0.55), S('coachA', 0.2)], ok: { hint: 'forma kadry A +0,8', fx: () => { group('A').forEach((x) => form(x, 0.8)); return 'Zawodnicy szybko wrócili do treningów.'; } }, fail: { hint: 'popularność −0,5', fx: () => { pop(-0.5); return 'Kibice czują się pominięci.'; } } },
       ],
     },
     {
@@ -747,9 +787,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} pyta, dlaczego nie startuje`,
       text: (c) => `${nm(J(c.jid))} jest członkiem kadry A, ale w ostatni weekend nie wystartował. Przyszedł z pretensjami do Twojego biura.`,
       choices: [
-        { t: 'Obiecać start w kolejnym konkursie PŚ', hint: 'morale ++ (pamiętaj o nominacji!)', fx: (c) => { morale(J(c.jid), 12); return 'Zawodnik wychodzi zmotywowany. Nie zapomnij go nominować.'; } },
-        { t: 'Wyjaśnić kryteria wyboru', hint: 'morale −', fx: (c) => { morale(J(c.jid), -3); return 'Zawodnik przyjął wyjaśnienia bez entuzjazmu.'; } },
-        { t: 'Wysłać na Puchar Kontynentalny po pewność siebie', hint: 'morale +, forma +', fx: (c) => { morale(J(c.jid), 4); form(J(c.jid), 1); return 'Starty w PK pozwolą mu odbudować pewność.'; } },
+        { t: 'Obiecać start w kolejnym konkursie PŚ', odds: (c) => [B(0.7), MOR(J(c.jid), 0.2)], ok: { hint: 'morale +12 (pamiętaj o nominacji!)', fx: (c) => { morale(J(c.jid), 12); return 'Zawodnik wychodzi zmotywowany. Nie zapomnij go nominować.'; } }, fail: { hint: 'morale +3 – nie wierzy obietnicom', fx: (c) => { morale(J(c.jid), 3); return 'Zawodnik słyszał to już wcześniej.'; } } },
+        { t: 'Wyjaśnić kryteria wyboru', odds: (c) => [B(0.5), MEN(J(c.jid))], ok: { hint: 'akceptuje', fx: () => 'Zawodnik przyjął wyjaśnienia.' }, fail: { hint: 'morale −6', fx: (c) => { morale(J(c.jid), -6); return 'Zawodnik przyjął wyjaśnienia bez entuzjazmu.'; } } },
+        { t: 'Wysłać na Puchar Kontynentalny po pewność siebie', odds: () => [B(0.55), S('coachB')], ok: { hint: 'morale +5, forma +1,5', fx: (c) => { morale(J(c.jid), 5); form(J(c.jid), 1.5); return 'Starty w PK pozwolą mu odbudować pewność.'; } }, fail: { hint: 'morale −3 – czuje się zdegradowany', fx: (c) => { morale(J(c.jid), -3); return 'Zawodnik uznał to za degradację.'; } } },
       ],
     },
     {
@@ -758,7 +798,7 @@ SJM.EV = (function () {
       title: (c) => `Puchar Świata w ${c.city} – kampania promocyjna`,
       text: (c) => `Organizator zawodów w ${c.city} proponuje wspólną kampanię promocyjną, żeby zapełnić trybuny do ostatniego miejsca.`,
       choices: [
-        { t: 'Dołożyć się do kampanii', hint: '−20 tys. €, popularność +, forma naszych +', cost: () => 20000, fx: () => { money(-20000, 'Kampania przed zawodami u siebie'); pop(2); group('A').forEach((x) => form(x, 1)); return 'Komplet publiczności! Atmosfera niesie zawodników.'; } },
+        { t: 'Dołożyć się do kampanii', cost: () => 20000, pay: 'Kampania przed zawodami u siebie', hint: 'popularność +1', fx: () => { pop(1); return ''; }, odds: () => [B(0.55), POP(0.2)], ok: { hint: 'komplet publiczności: forma kadry A +1, popularność +1', fx: () => { pop(1); group('A').forEach((x) => form(x, 1)); return 'Komplet publiczności! Atmosfera niesie zawodników.'; } }, fail: { hint: 'trybuny pełne, ale bez efektu na skoczni', fx: () => 'Trybuny pełne, ale bez wyraźnego wpływu na skoki.' } },
         { t: 'Zostawić to organizatorowi', hint: 'brak efektu', fx: () => 'Trybuny będą pełne… mniej więcej.' },
       ],
     },
@@ -768,8 +808,8 @@ SJM.EV = (function () {
       title: (c) => `Media zachwycone juniorem: ${nm(J(c.jid))}`,
       text: (c) => `${c.rank}. miejsce w zawodach ${SJM.LEVELS[c.lv].name} sprawiło, że ${nm(J(c.jid))} (${age(J(c.jid))} l.) nazywany jest „następcą legend". Dziennikarze chcą wywiadów.`,
       choices: [
-        { t: 'Chronić go przed mediami', hint: 'psychika +, popularność bez zmian', fx: (c) => { attr(J(c.jid), 'mental', 1); morale(J(c.jid), 4); return 'Junior spokojnie pracuje dalej.'; } },
-        { t: 'Pozwolić mu cieszyć się sławą', hint: 'popularność +, ryzyko presji', fx: (c) => { pop(1.5); if (chance(0.4)) { attr(J(c.jid), 'mental', -1); morale(J(c.jid), -6); return 'Presja okazała się za duża dla młodego zawodnika.'; } morale(J(c.jid), 8); return 'Junior świetnie radzi sobie w roli gwiazdy.'; } },
+        { t: 'Chronić go przed mediami', odds: (c) => [B(0.6), S('psych', 0.3)], ok: { hint: 'psychika +1, morale +4', fx: (c) => { attr(J(c.jid), 'mental', 1); morale(J(c.jid), 4); return 'Junior spokojnie pracuje dalej.'; } }, fail: { hint: 'morale −3 – czuje się kontrolowany', fx: (c) => { morale(J(c.jid), -3); return 'Junior ma poczucie, że odebrano mu chwilę chwały.'; } } },
+        { t: 'Pozwolić mu cieszyć się sławą', hint: 'popularność +1,5', fx: () => { pop(1.5); return ''; }, odds: (c) => [B(0.5), MEN(J(c.jid), 0.5), TR(J(c.jid), 'bigstage', 0.15)], ok: { hint: 'morale +8', fx: (c) => { morale(J(c.jid), 8); return 'Junior świetnie radzi sobie w roli gwiazdy.'; } }, fail: { hint: 'psychika −1, morale −6', fx: (c) => { attr(J(c.jid), 'mental', -1); morale(J(c.jid), -6); return 'Presja okazała się za duża dla młodego zawodnika.'; } } },
       ],
     },
 
@@ -780,8 +820,8 @@ SJM.EV = (function () {
       title: (c) => `Menedżer ${nm(J(c.jid))} żąda wyższego stypendium`,
       text: (c) => `Agent ${nm(J(c.jid))} twierdzi, że jego klient jest niedoceniany i domaga się wyższego stypendium kadrowego.`,
       choices: [
-        { t: 'Podnieść stypendium', hint: '−20 tys. €, morale ++', cost: () => 20000, fx: (c) => { money(-20000, 'Wyższe stypendium: ' + nm(J(c.jid))); morale(J(c.jid), 12); return 'Zawodnik czuje się doceniony.'; } },
-        { t: 'Odmówić – zasady są równe dla wszystkich', hint: 'morale −, zarząd +', fx: (c) => { morale(J(c.jid), -8); board(1); return 'Agent zapowiada, że „wróci do tematu".'; } },
+        { t: 'Podnieść stypendium', cost: () => 20000, pay: 'Wyższe stypendium', hint: 'morale +12', fx: (c) => { morale(J(c.jid), 12); return 'Zawodnik czuje się doceniony.'; } },
+        { t: 'Odmówić – zasady są równe dla wszystkich', hint: 'zarząd +1', fx: () => { board(1); return ''; }, odds: (c) => [B(0.45), MOR(J(c.jid))], ok: { hint: 'morale −3', fx: (c) => { morale(J(c.jid), -3); return 'Zawodnik przyjął odmowę.'; } }, fail: { hint: 'morale −10', fx: (c) => { morale(J(c.jid), -10); return 'Agent zapowiada, że „wróci do tematu".'; } } },
       ],
     },
     {
@@ -790,8 +830,8 @@ SJM.EV = (function () {
       title: () => 'Upadłość producenta nart',
       text: () => 'Firma, która dostarczała nam narty, ogłosiła upadłość. Zapas sprzętu wystarczy najwyżej do połowy sezonu.',
       choices: [
-        { t: 'Wykupić zapas od syndyka', hint: '−80 tys. €', cost: () => 80000, fx: () => { money(-80000, 'Zapas nart'); return 'Mamy zapas na cały sezon.'; } },
-        { t: 'Przejść na innego producenta', hint: 'sprzęt −0,4 (15 tyg.) – adaptacja', fx: () => { mod('equip', -0.4, 15, 'Adaptacja do nowych nart'); return 'Zawodnicy muszą przyzwyczaić się do nowych nart.'; } },
+        { t: 'Wykupić zapas od syndyka', cost: () => 80000, pay: 'Zapas nart', hint: 'sprzęt bez zmian', fx: () => 'Mamy zapas na cały sezon.' },
+        { t: 'Przejść na innego producenta', odds: () => [B(0.4), S('tech', 0.4)], ok: { hint: 'sprzęt +0,2 (15 tyg.) – lepsze narty', fx: () => { mod('equip', 0.2, 15, 'Nowe narty'); return 'Nowe narty okazały się lepsze od starych!'; } }, fail: { hint: 'sprzęt −0,4 (15 tyg.) – adaptacja', fx: () => { mod('equip', -0.4, 15, 'Adaptacja do nowych nart'); return 'Zawodnicy muszą przyzwyczaić się do nowych nart.'; } } },
       ],
     },
     {
@@ -800,7 +840,7 @@ SJM.EV = (function () {
       title: () => 'Współpraca z uczelnią',
       text: () => 'Akademia Wychowania Fizycznego proponuje bezpłatny projekt badawczy: pomiary, analiza wideo, testy wydolności. Wymaga to jednak czasu zawodników.',
       choices: [
-        { t: 'Podjąć współpracę', hint: 'trening +3% (20 tyg.), zmęczenie kadry A +', fx: () => { mod('train', 0.03, 20, 'Projekt badawczy z uczelnią'); group('A').forEach((x) => fatigue(x, 6)); return 'Naukowcy dostarczają cennych danych.'; } },
+        { t: 'Podjąć współpracę', hint: 'zmęczenie kadry A +6', fx: () => { group('A').forEach((x) => fatigue(x, 6)); return ''; }, odds: () => [B(0.6)], ok: { hint: 'trening +3% (20 tyg.)', fx: () => { mod('train', 0.03, 20, 'Projekt badawczy z uczelnią'); return 'Naukowcy dostarczają cennych danych.'; } }, fail: { hint: 'trening +0,5% (20 tyg.)', fx: () => { mod('train', 0.005, 20, 'Projekt badawczy z uczelnią'); return 'Wyniki badań okazały się mało praktyczne.'; } } },
         { t: 'Odmówić', hint: 'brak efektu', fx: () => 'Może innym razem.' },
       ],
     },
@@ -810,8 +850,8 @@ SJM.EV = (function () {
       title: () => 'Charytatywny pokaz skoków',
       text: () => 'Fundacja dziecięca prosi o udział kadry w charytatywnym pokazie skoków i licytacji pamiątek.',
       choices: [
-        { t: 'Weźmiemy udział', hint: 'popularność +, zarząd +, zmęczenie +', fx: () => { pop(2); board(1); group('A').forEach((x) => fatigue(x, 5)); return 'Zebrano rekordową kwotę dla dzieci!'; } },
-        { t: 'Wyślemy pamiątki, ale bez zawodników', hint: 'popularność +', fx: () => { pop(0.5); return 'Fundacja dziękuje za wsparcie.'; } },
+        { t: 'Weźmiemy udział', hint: 'zarząd +1, zmęczenie kadry A +5', fx: () => { board(1); group('A').forEach((x) => fatigue(x, 5)); return ''; }, odds: () => [B(0.6), POP(0.2)], ok: { hint: 'popularność +2', fx: () => { pop(2); return 'Zebrano rekordową kwotę dla dzieci!'; } }, fail: { hint: 'popularność +0,5', fx: () => { pop(0.5); return 'Pokaz przeszedł bez echa.'; } } },
+        { t: 'Wyślemy pamiątki, ale bez zawodników', odds: () => [B(0.5)], ok: { hint: 'popularność +0,5', fx: () => { pop(0.5); return 'Fundacja dziękuje za wsparcie.'; } }, fail: { hint: 'brak efektu', fx: () => 'Licytacja pamiątek przeszła bez echa.' } },
       ],
     },
     {
@@ -820,8 +860,8 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} został ojcem!`,
       text: (c) => `${nm(J(c.jid))} prosi o tydzień wolnego, żeby być z rodziną po narodzinach dziecka.`,
       choices: [
-        { t: 'Oczywiście – gratulacje!', hint: 'opuści 1 tydzień, morale ++', fx: (c) => { const j = J(c.jid); suspend(j, 1); morale(j, 15); fatigue(j, -20); return 'Szczęśliwy tata wróci za tydzień.'; } },
-        { t: 'Poprosić, by został na zawodach', hint: 'morale −−', fx: (c) => { morale(J(c.jid), -12); return 'Zawodnik został, ale myślami jest w domu.'; } },
+        { t: 'Oczywiście – gratulacje!', hint: 'opuści 1 tydzień, morale +15, zmęczenie −20', fx: (c) => { const j = J(c.jid); suspend(j, 1); morale(j, 15); fatigue(j, -20); return 'Szczęśliwy tata wróci za tydzień.'; } },
+        { t: 'Poprosić, by został na zawodach', odds: (c) => [B(0.4), MEN(J(c.jid))], ok: { hint: 'morale −4', fx: (c) => { morale(J(c.jid), -4); return 'Zawodnik został i rozumie sytuację.'; } }, fail: { hint: 'morale −12, forma −1', fx: (c) => { morale(J(c.jid), -12); form(J(c.jid), -1); return 'Zawodnik został, ale myślami jest w domu.'; } } },
       ],
     },
     {
@@ -830,8 +870,8 @@ SJM.EV = (function () {
       title: () => 'Trener główny zachorował',
       text: () => `${sName(staff('coachA'))} trafił do szpitala i przez kilka tygodni nie będzie mógł prowadzić treningów.`,
       choices: [
-        { t: 'Zatrudnić tymczasowego trenera', hint: '−25 tys. €', cost: () => 25000, fx: () => { money(-25000, 'Trener tymczasowy'); return 'Zastępca dobrze poprowadził zajęcia.'; } },
-        { t: 'Asystenci przejmą obowiązki', hint: 'trening −6% (4 tyg.)', fx: () => { mod('train', -0.06, 4, 'Choroba trenera głównego'); return 'Asystenci robią, co mogą.'; } },
+        { t: 'Zatrudnić tymczasowego trenera', cost: () => 25000, pay: 'Trener tymczasowy', odds: () => [B(0.65)], ok: { hint: 'treningi bez strat', fx: () => 'Zastępca dobrze poprowadził zajęcia.' }, fail: { hint: 'trening −2% (4 tyg.)', fx: () => { mod('train', -0.02, 4, 'Choroba trenera głównego'); return 'Zastępca nie znał zawodników – treningi były chaotyczne.'; } } },
+        { t: 'Asystenci przejmą obowiązki', odds: () => [B(0.3), S('coachB', 0.4)], ok: { hint: 'trening −2% (4 tyg.)', fx: () => { mod('train', -0.02, 4, 'Choroba trenera głównego'); return 'Asystenci świetnie dali sobie radę.'; } }, fail: { hint: 'trening −6% (4 tyg.)', fx: () => { mod('train', -0.06, 4, 'Choroba trenera głównego'); return 'Asystenci robią, co mogą.'; } } },
       ],
     },
     {
@@ -840,8 +880,8 @@ SJM.EV = (function () {
       title: () => 'Problem z wizą',
       text: (c) => `Przed wyjazdem do ${c.city} okazało się, że ${nm(J(c.jid))} nie ma ważnej wizy.`,
       choices: [
-        { t: 'Ekspresowa procedura', hint: '−8 tys. €', cost: () => 8000, fx: () => { money(-8000, 'Wiza ekspresowa'); return 'Wiza wydana w 48 godzin.'; } },
-        { t: 'Zawodnik zostaje w kraju', hint: 'opuści ten tydzień', fx: (c) => { suspend(J(c.jid), 1); return 'Zawodnik trenuje w kraju.'; } },
+        { t: 'Ekspresowa procedura', cost: () => 8000, pay: 'Wiza ekspresowa', odds: () => [B(0.85)], ok: { hint: 'wiza na czas', fx: () => 'Wiza wydana w 48 godzin.' }, fail: { hint: 'nie zdąży (opuści tydzień)', fx: (c) => { suspend(J(c.jid), 1); return 'Konsulat nie zdążył – zawodnik zostaje w kraju.'; } } },
+        { t: 'Zawodnik zostaje w kraju', hint: 'opuści ten tydzień, zmęczenie −10', fx: (c) => { suspend(J(c.jid), 1); fatigue(J(c.jid), -10); return 'Zawodnik trenuje w kraju.'; } },
       ],
     },
     {
@@ -850,8 +890,8 @@ SJM.EV = (function () {
       title: () => 'Kontrola finansowa',
       text: () => 'Audytorzy ministerstwa zakwestionowali rozliczenia części delegacji zagranicznych.',
       choices: [
-        { t: 'Zwrócić sporną kwotę', hint: '−20 tys. €', cost: () => 20000, fx: () => { money(-20000, 'Zwrot po kontroli'); return 'Sprawa zamknięta.'; } },
-        { t: 'Odwołać się', hint: '50%: zarząd −5', fx: () => { if (chance(0.5)) return 'Odwołanie uwzględnione!'; board(-5); money(-20000, 'Zwrot po kontroli'); return 'Odwołanie odrzucone – zwrot i niesmak w zarządzie.'; } },
+        { t: 'Zwrócić sporną kwotę', cost: () => 20000, pay: 'Zwrot po kontroli', hint: 'sprawa zamknięta', fx: () => 'Sprawa zamknięta.' },
+        { t: 'Odwołać się', odds: () => [B(0.45), BRD(0.3)], ok: { hint: 'bez zwrotu', fx: () => 'Odwołanie uwzględnione!' }, fail: { hint: '−20 tys. € i zarząd −5', fx: () => { board(-5); money(-20000, 'Zwrot po kontroli'); return 'Odwołanie odrzucone – zwrot i niesmak w zarządzie.'; } } },
       ],
     },
     {
@@ -860,9 +900,9 @@ SJM.EV = (function () {
       title: (c) => `Oskarżenia ze strony kadry ${natName(c.nat)}`,
       text: (c) => `Trener reprezentacji (${natName(c.nat)}) sugeruje w mediach, że nasze kombinezony „łamią ducha przepisów".`,
       choices: [
-        { t: 'Ostra odpowiedź w mediach', hint: 'morale kadry +, zarząd −', fx: () => { group('A').forEach((x) => morale(x, 6)); board(-2); return 'Zawodnicy czują, że stoisz za nimi murem.'; } },
-        { t: 'Zaproponować FIS dodatkową kontrolę', hint: 'zarząd +, popularność +', fx: () => { board(2); pop(1); return 'Kontrola potwierdziła, że wszystko jest w porządku.'; } },
-        { t: 'Zignorować', hint: 'brak efektu', fx: () => 'Burza w szklance wody.' },
+        { t: 'Ostra odpowiedź w mediach', hint: 'morale kadry A +6', fx: () => { group('A').forEach((x) => morale(x, 6)); return 'Zawodnicy czują, że stoisz za nimi murem.'; }, odds: () => [B(0.5), POP(0.2)], ok: { hint: 'kibice po naszej stronie', fx: () => 'Kibice są po naszej stronie.' }, fail: { hint: 'zarząd −3, popularność −1', fx: () => { board(-3); pop(-1); return 'Wojna na słowa zaszkodziła wizerunkowi federacji.'; } } },
+        { t: 'Zaproponować FIS dodatkową kontrolę', odds: () => [B(0.7), S('tech', 0.3)], ok: { hint: 'zarząd +2, popularność +1', fx: () => { board(2); pop(1); return 'Kontrola potwierdziła, że wszystko jest w porządku.'; } }, fail: { hint: 'ryzyko DSQ +50% (6 tyg.)', fx: () => { mod('dsq', 0.5, 6, 'Kombinezony pod lupą FIS'); return 'Kontrolerzy znaleźli drobne uchybienia i teraz patrzą nam na ręce.'; } } },
+        { t: 'Zignorować', odds: () => [B(0.5)], ok: { hint: 'burza w szklance wody', fx: () => 'Burza w szklance wody.' }, fail: { hint: 'morale kadry A −3', fx: () => { group('A').forEach((x) => morale(x, -3)); return 'Zawodnicy czują się zostawieni sami sobie.'; } } },
       ],
     },
     {
@@ -871,8 +911,8 @@ SJM.EV = (function () {
       title: () => 'Wypadek na skoczni dla dzieci',
       text: () => 'Podczas zajęć klubowych dziecko upadło na małej skoczni. Na szczęście skończyło się na siniakach, ale rodzice pytają o bezpieczeństwo.',
       choices: [
-        { t: 'Program bezpieczeństwa i nowe zabezpieczenia', hint: '−25 tys. €, zaufanie rodziców', cost: () => 25000, fx: () => { money(-25000, 'Program bezpieczeństwa'); pop(1); return 'Rodzice doceniają reakcję federacji.'; } },
-        { t: 'Wypadki się zdarzają', hint: 'popularność −, mniej talentów', fx: () => { pop(-2); P().youthBonus = (P().youthBonus || 0) - 1; return 'Część rodziców wypisała dzieci z klubów.'; } },
+        { t: 'Program bezpieczeństwa i nowe zabezpieczenia', cost: () => 25000, pay: 'Program bezpieczeństwa', hint: 'popularność +1', fx: () => { pop(1); return 'Rodzice doceniają reakcję federacji.'; } },
+        { t: 'Wypadki się zdarzają', odds: () => [B(0.4)], ok: { hint: 'sprawa ucicha', fx: () => 'Sprawa ucichła.' }, fail: { hint: 'popularność −2, mniej talentów', fx: () => { pop(-2); P().youthBonus = (P().youthBonus || 0) - 1; return 'Część rodziców wypisała dzieci z klubów.'; } } },
       ],
     },
     {
@@ -881,7 +921,7 @@ SJM.EV = (function () {
       title: () => 'Zawodnik z naszymi korzeniami',
       text: (c) => `Utalentowany 18-latek startujący dotąd dla kraju: ${natName(c.from)} ma naszych dziadków i chciałby reprezentować nasz kraj.`,
       choices: [
-        { t: 'Przyjąć i załatwić formalności', hint: '−15 tys. €, nowy zawodnik', cost: () => 15000, fx: () => { money(-15000, 'Formalności obywatelskie'); const j = W.genJumper(st().nation, 18, 84, 4); j.group = 'J'; st().jumpers[j.id] = j; return `${nm(j)} dołącza do naszej kadry juniorów!`; } },
+        { t: 'Przyjąć i załatwić formalności', cost: () => 15000, pay: 'Formalności obywatelskie', odds: () => [B(0.65), S('scout', 0.3)], ok: { hint: 'nowy zdolny junior', fx: () => { const j = W.genJumper(st().nation, 18, 84, 4); j.group = 'J'; st().jumpers[j.id] = j; return `${nm(j)} dołącza do naszej kadry juniorów!`; } }, fail: { hint: 'FIS odrzuca wniosek', fx: () => 'FIS odrzucił wniosek o zmianę barw – pieniądze przepadły.' } },
         { t: 'Podziękować', hint: 'brak efektu', fx: () => 'Zawodnik zostaje przy dotychczasowych barwach.' },
       ],
     },
@@ -891,8 +931,8 @@ SJM.EV = (function () {
       title: (c) => `${c.name} chce wrócić!`,
       text: (c) => `Emerytowany ${c.name} zatęsknił za skakaniem i deklaruje powrót. Kibice szaleją, eksperci kręcą głowami.`,
       choices: [
-        { t: 'Dać mu szansę', hint: 'popularność ++, nowy (stary) zawodnik', fx: (c) => { const ag = st().season - c.born; const j = W.genJumper(st().nation, ag, 80, 3); const [first, ...rest] = c.name.split(' '); j.first = first; j.last = rest.join(' '); j.attrs.mental = 90; j.attrs.consist = 85; j.group = 'B'; st().jumpers[j.id] = j; pop(3); return `${c.name} wraca do kadry B!`; } },
-        { t: 'Odradzić powrót', hint: 'brak efektu', fx: () => 'Legenda zostaje na emeryturze.' },
+        { t: 'Dać mu szansę', hint: 'popularność +2, wraca do kadry B', fx: () => { pop(2); return ''; }, odds: (c) => [B(0.45), F(`Wiek (${st().season - c.born} l.)`, (34 - (st().season - c.born)) / 40)], ok: { hint: 'odzyskuje dawną formę', fx: (c) => { const j = W.genJumper(st().nation, st().season - c.born, 80, 3); const [first, ...rest] = c.name.split(' '); j.first = first; j.last = rest.join(' '); j.attrs.mental = 90; j.attrs.consist = 85; j.group = 'B'; st().jumpers[j.id] = j; return `${c.name} wraca do kadry B – i skacze jak za najlepszych lat!`; } }, fail: { hint: 'forma daleka od dawnej', fx: (c) => { const j = W.genJumper(st().nation, st().season - c.born, 68, 3); const [first, ...rest] = c.name.split(' '); j.first = first; j.last = rest.join(' '); j.attrs.mental = 85; j.group = 'B'; st().jumpers[j.id] = j; return `${c.name} wraca do kadry B, ale do dawnej formy mu daleko.`; } } },
+        { t: 'Odradzić powrót', odds: () => [B(0.6)], ok: { hint: 'legenda rozumie', fx: () => 'Legenda zostaje na emeryturze.' }, fail: { hint: 'popularność −1', fx: () => { pop(-1); return 'Kibice mają żal, że nie dano legendzie szansy.'; } } },
       ],
     },
     {
@@ -901,7 +941,7 @@ SJM.EV = (function () {
       title: () => 'Producent napojów energetycznych',
       text: (c) => `Marka napojów energetycznych chce sponsorować wyjazdy kadry: ${k(c.amount)}. W zamian zawodnicy mają nagrywać filmy z ekstremalnymi wyzwaniami.`,
       choices: [
-        { t: 'Przyjąć', hint: 'pieniądze, popularność +, ryzyko kontuzji +', fx: (c) => { money(c.amount, 'Sponsor – napoje'); pop(1.5); mod('injury', 0.1, 12, 'Ekstremalne nagrania dla sponsora'); return 'Filmy biją rekordy wyświetleń.'; } },
+        { t: 'Przyjąć', hint: 'pieniądze, popularność +1', fx: (c) => { money(c.amount, 'Sponsor – napoje'); pop(1); return 'Filmy biją rekordy wyświetleń.'; }, odds: () => [B(0.55), S('physio', 0.3)], ok: { hint: 'ryzyko kontuzji +5% (12 tyg.)', fx: () => { mod('injury', 0.05, 12, 'Ekstremalne nagrania dla sponsora'); return ''; } }, fail: { hint: 'ryzyko kontuzji +15% (12 tyg.)', fx: () => { mod('injury', 0.15, 12, 'Ekstremalne nagrania dla sponsora'); return 'Kilka nagrań skończyło się stłuczeniami.'; } } },
         { t: 'Odrzucić', hint: 'brak efektu', fx: () => 'Bez zmian.' },
       ],
     },
@@ -918,8 +958,8 @@ SJM.EV = (function () {
       title: (c) => `Prawa do nazwy skoczni ${hill(c.hid).name}`,
       text: (c) => `Korporacja chce zmienić nazwę skoczni ${hill(c.hid).name} na swoją markę. Oferuje ${k(c.amount)} rocznie. Tradycjonaliści protestują.`,
       choices: [
-        { t: 'Sprzedać prawa do nazwy', hint: 'pieniądze, popularność −', fx: (c) => { const h = hill(c.hid); money(c.amount, 'Prawa do nazwy ' + h.name); h.name = pick(['Arena', 'Energy Hill', 'Tech Arena', 'Bank Arena']) + ' ' + h.city; pop(-1.5); return `Skocznia nazywa się teraz: ${h.name}.`; } },
-        { t: 'Zachować tradycyjną nazwę', hint: 'popularność +', fx: () => { pop(1); return 'Kibice doceniają szacunek do tradycji.'; } },
+        { t: 'Sprzedać prawa do nazwy', hint: 'pieniądze, nowa nazwa skoczni', fx: (c) => { const h = hill(c.hid); money(c.amount, 'Prawa do nazwy ' + h.name); h.name = pick(['Arena', 'Energy Hill', 'Tech Arena', 'Bank Arena']) + ' ' + h.city; return `Skocznia nazywa się teraz: ${h.name}.`; }, odds: () => [B(0.5), POP(0.2)], ok: { hint: 'popularność −0,5', fx: () => { pop(-0.5); return ''; } }, fail: { hint: 'popularność −2,5', fx: () => { pop(-2.5); return 'Tradycjonaliści organizują protesty pod skocznią.'; } } },
+        { t: 'Zachować tradycyjną nazwę', odds: () => [B(0.5)], ok: { hint: 'popularność +1', fx: () => { pop(1); return 'Kibice doceniają szacunek do tradycji.'; } }, fail: { hint: 'brak efektu', fx: () => 'Nikt specjalnie tego nie zauważył.' } },
       ],
     },
     {
@@ -928,7 +968,7 @@ SJM.EV = (function () {
       title: () => 'Objazd klubów',
       text: () => `${sName(staff('scout'))} proponuje objazd klubów w całym kraju, by wyłowić ukryte talenty.`,
       choices: [
-        { t: 'Sfinansować objazd', hint: '−15 tys. €, więcej talentów w naborze', cost: () => 15000, fx: () => { money(-15000, 'Objazd klubów'); P().youthBonus = (P().youthBonus || 0) + 1; return 'Koordynator wrócił z listą obiecujących dzieci.'; } },
+        { t: 'Sfinansować objazd', cost: () => 15000, pay: 'Objazd klubów', odds: () => [B(0.45), S('scout', 0.5)], ok: { hint: 'więcej talentów w naborze', fx: () => { P().youthBonus = (P().youthBonus || 0) + 1; return 'Koordynator wrócił z listą obiecujących dzieci.'; } }, fail: { hint: 'nikogo nie znaleziono', fx: () => 'Objazd nie przyniósł żadnych nowych nazwisk.' } },
         { t: 'Nie teraz', hint: 'brak efektu', fx: () => 'Odłożone.' },
       ],
     },
@@ -945,9 +985,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} stawia ultimatum`,
       text: (c) => `${nm(J(c.jid))} (${age(J(c.jid))} l.) w tym sezonie ${c.starts ? 'wystartował tylko raz' : 'nie wystartował ani razu'}. Mówi wprost: jeśli nic się nie zmieni, nie widzi sensu dalszego skakania.`,
       choices: [
-        { t: 'Obiecać regularne starty do końca sezonu', hint: 'morale ++; jeśli nie dostanie co najmniej 3 startów – odejdzie', fx: (c) => { morale(J(c.jid), 14); atSeasonEnd('start_promise', { jid: c.jid, base: J(c.jid).season.starts }); return 'Zawodnik czeka na swoje szanse. Pamiętaj o nominacjach (PK, FIS Cup albo PŚ).'; } },
+        { t: 'Obiecać regularne starty do końca sezonu', hint: 'morale +14; bez co najmniej 3 startów odejdzie', fx: (c) => { morale(J(c.jid), 14); atSeasonEnd('start_promise', { jid: c.jid, base: J(c.jid).season.starts }); return 'Zawodnik czeka na swoje szanse. Pamiętaj o nominacjach (PK, FIS Cup albo PŚ).'; } },
         { t: 'Zaproponować zmianę barw narodowych', hint: 'zawodnik przechodzi do innej federacji', fx: (c) => { const j = J(c.jid); j.nation = weakerNation(); j.group = null; pop(-0.5); return `${nm(j)} będzie skakał dla kraju: ${natName(j.nation)}.`; } },
-        { t: 'Nie ustępować', hint: 'morale −, duże ryzyko odejścia po sezonie', fx: (c) => { const j = J(c.jid); morale(j, -8); j.quitRisk = true; return 'Zawodnik wyszedł bez słowa…'; } },
+        { t: 'Nie ustępować', odds: (c) => [B(0.35), MEN(J(c.jid))], ok: { hint: 'zaciska zęby (morale −4)', fx: (c) => { morale(J(c.jid), -4); return 'Zawodnik zacisnął zęby i trenuje dalej.'; } }, fail: { hint: 'morale −8, duże ryzyko odejścia po sezonie', fx: (c) => { const j = J(c.jid); morale(j, -8); j.quitRisk = true; return 'Zawodnik wyszedł bez słowa…'; } } },
       ],
     },
 
@@ -959,9 +999,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))}: „wiatr mnie zabił”`,
       text: (c) => `W konkursie ${c.ev} ${nm(J(c.jid))} trafił na ${U.fmt1(-c.w).replace('.', ',')} m/s w plecy i skończył ${c.rank ? 'na ' + c.rank + '. miejscu' : 'poza finałową trzydziestką'}. Po zawodach mówił o loterii i niesprawiedliwej rekompensacie. Dziennikarze czekają na stanowisko federacji.`,
       choices: [
-        { t: 'Analiza warunków z meteorologiem', hint: '−8 tys. €, morale +, start przy wietrze + (6 tyg.)', cost: () => 8000, fx: (c) => { money(-8000, 'Analiza warunków wiatrowych'); morale(J(c.jid), 6); mod('wind', 0.06, 6, 'Analiza warunków wiatrowych'); return 'Meteorolog pokazał, w których momentach warto czekać z sygnałem do startu. Zawodnik odzyskał spokój.'; } },
-        { t: 'Poprzeć go publicznie i złożyć uwagi do FIS', hint: 'morale ++, zarząd −', fx: (c) => { morale(J(c.jid), 10); board(-2); return 'FIS odpisała uprzejmie, że rekompensata działa zgodnie z przepisami. Zawodnik docenia wsparcie.'; } },
-        { t: 'Wiatr jest dla wszystkich – głowa do góry', hint: 'zarząd +, morale −', fx: (c) => { morale(J(c.jid), -5); board(1); return 'Zawodnik przyjął to chłodno, ale temat w mediach szybko ucichł.'; } },
+        { t: 'Analiza warunków z meteorologiem', cost: () => 8000, pay: 'Analiza warunków wiatrowych', hint: 'start przy wietrze +0,06 m/s (6 tyg.)', fx: () => { mod('wind', 0.06, 6, 'Analiza warunków wiatrowych'); return 'Meteorolog pokazał, w których momentach warto czekać z sygnałem do startu.'; }, odds: () => [B(0.6)], ok: { hint: 'morale +6', fx: (c) => { morale(J(c.jid), 6); return 'Zawodnik odzyskał spokój.'; } }, fail: { hint: 'morale +1', fx: (c) => { morale(J(c.jid), 1); return 'Zawodnik wciąż uważa, że los go skrzywdził.'; } } },
+        { t: 'Poprzeć go publicznie i złożyć uwagi do FIS', hint: 'morale +10', fx: (c) => { morale(J(c.jid), 10); return 'FIS odpisała uprzejmie, że rekompensata działa zgodnie z przepisami. Zawodnik docenia wsparcie.'; }, odds: () => [B(0.5), BRD(0.2)], ok: { hint: 'zarząd −1', fx: () => { board(-1); return ''; } }, fail: { hint: 'zarząd −4', fx: () => { board(-4); return 'Zarząd uważa, że ośmieszyliśmy się przed FIS.'; } } },
+        { t: 'Wiatr jest dla wszystkich – głowa do góry', hint: 'zarząd +1', fx: () => { board(1); return ''; }, odds: (c) => [B(0.5), MEN(J(c.jid))], ok: { hint: 'morale −1', fx: () => 'Zawodnik przyjął to spokojnie, temat szybko ucichł.' }, fail: { hint: 'morale −7', fx: (c) => { morale(J(c.jid), -7); return 'Zawodnik przyjął to chłodno.'; } } },
       ],
     },
     {
@@ -971,8 +1011,8 @@ SJM.EV = (function () {
       title: (c) => (c.rank <= 3 ? `Podium po skróconym konkursie: ${nm(J(c.jid))}` : `Skrócony konkurs w ${c.ev}`),
       text: (c) => `${c.note} ${nm(J(c.jid))} zajął ${c.rank}. miejsce. ${c.rank <= 3 ? 'Część ekspertów mówi o „podium z loterii”, kibice cieszą się z wyniku.' : 'Sztab uważa, że w drugiej serii stać go było na odrobienie strat.'}`,
       choices: [
-        { t: 'Protest do jury', hint: '10%: uznany (zarząd +), w innym razie zarząd −', fx: () => { if (chance(0.1)) { board(3); return 'Jury przyznało, że warunki były na granicy, i FIS zapowiedziała zmianę procedur. Zarząd jest pod wrażeniem.'; } board(-2); return 'Protest odrzucono – decyzja o odwołaniu serii należy do jury.'; } },
-        { t: 'Skupić się na następnych zawodach', hint: 'morale +', fx: (c) => { morale(J(c.jid), c.rank <= 3 ? 8 : 4); return c.rank <= 3 ? 'Punkty to punkty – zawodnik jedzie na kolejne zawody z uśmiechem.' : 'Zawodnik chce udowodnić swoje w pełnym konkursie.'; } },
+        { t: 'Protest do jury', odds: () => [B(0.1), BRD(0.1)], ok: { hint: 'zmiana procedur, zarząd +3', fx: () => { board(3); return 'Jury przyznało, że warunki były na granicy, i FIS zapowiedziała zmianę procedur. Zarząd jest pod wrażeniem.'; } }, fail: { hint: 'zarząd −2', fx: () => { board(-2); return 'Protest odrzucono – decyzja o odwołaniu serii należy do jury.'; } } },
+        { t: 'Skupić się na następnych zawodach', hint: 'morale +4 (podium: +8)', fx: (c) => { morale(J(c.jid), c.rank <= 3 ? 8 : 4); return c.rank <= 3 ? 'Punkty to punkty – zawodnik jedzie na kolejne zawody z uśmiechem.' : 'Zawodnik chce udowodnić swoje w pełnym konkursie.'; } },
       ],
     },
     {
@@ -981,8 +1021,8 @@ SJM.EV = (function () {
       title: () => 'Specjalista od wiatru dla sztabu',
       text: () => `${sName(staff('coachA'))} chce dołączyć do sztabu meteorologa, który na bieżąco analizuje odczyty czujników wiatru. Trener podaje zawodnikowi sygnał do startu, a dobre rozpoznanie podmuchów to kilka punktów w każdym konkursie.`,
       choices: [
-        { t: 'Zatrudnić meteorologa do końca sezonu', hint: '−45 tys. €, start przy wietrze +0,12 m/s (16 tyg.)', cost: () => 45000, fx: () => { money(-45000, 'Meteorolog w sztabie'); mod('wind', 0.12, 16, 'Meteorolog w sztabie'); return 'Meteorolog jeździ z kadrą na każde zawody PŚ. Trenerzy lepiej wyczuwają moment startu.'; } },
-        { t: 'Szkolenie dla trenerów', hint: '−12 tys. €, start przy wietrze +0,06 m/s (10 tyg.)', cost: () => 12000, fx: () => { money(-12000, 'Szkolenie z warunków wiatrowych'); mod('wind', 0.06, 10, 'Szkolenie z warunków wiatrowych'); return 'Trenerzy przeszli kurs czytania wiatru i obsługi danych z czujników.'; } },
+        { t: 'Zatrudnić meteorologa do końca sezonu', cost: () => 45000, pay: 'Meteorolog w sztabie', hint: 'start przy wietrze +0,12 m/s (16 tyg.)', fx: () => { mod('wind', 0.12, 16, 'Meteorolog w sztabie'); return 'Meteorolog jeździ z kadrą na każde zawody PŚ. Trenerzy lepiej wyczuwają moment startu.'; } },
+        { t: 'Szkolenie dla trenerów', cost: () => 12000, pay: 'Szkolenie z warunków wiatrowych', odds: () => [B(0.55), S('coachA')], ok: { hint: 'start przy wietrze +0,06 m/s (10 tyg.)', fx: () => { mod('wind', 0.06, 10, 'Szkolenie z warunków wiatrowych'); return 'Trenerzy przeszli kurs czytania wiatru i obsługi danych z czujników.'; } }, fail: { hint: 'start przy wietrze +0,02 m/s (10 tyg.)', fx: () => { mod('wind', 0.02, 10, 'Szkolenie z warunków wiatrowych'); return 'Kurs był zbyt teoretyczny.'; } } },
         { t: 'Nie teraz', hint: 'brak efektu', fx: () => 'Sztab radzi sobie po staremu.' },
       ],
     },
@@ -992,8 +1032,8 @@ SJM.EV = (function () {
       title: (c) => `Prognoza: silny wiatr w ${c.city}`,
       text: (c) => `Synoptycy zapowiadają porywisty wiatr na weekend ${c.lv === 'WC' ? 'Pucharu Świata' : 'Pucharu Kontynentalnego'} w ${c.city}. Organizator pyta, czy przygotować dodatkowe siatki przeciwwietrzne i rezerwowy termin.`,
       choices: [
-        { t: 'Siatki i rezerwowy termin', hint: '−25 tys. €, zarząd +', cost: () => 25000, fx: () => { money(-25000, 'Zabezpieczenie przed wiatrem'); board(1); pop(0.5); return 'Skocznia jest gotowa na trudne warunki. Delegat FIS chwali organizację.'; } },
-        { t: 'Zaryzykować', hint: '60%: wszystko gra, 40%: kibice rozczarowani', fx: () => { if (chance(0.6)) { pop(0.5); return 'Wiatr okazał się łaskawszy, niż straszyły prognozy.'; } pop(-2); money(-10000, 'Zwroty biletów'); return 'Wichura skróciła zawody, część kibiców żąda zwrotu biletów.'; } },
+        { t: 'Siatki i rezerwowy termin', cost: () => 25000, pay: 'Zabezpieczenie przed wiatrem', odds: () => [B(0.8)], ok: { hint: 'zarząd +1, popularność +0,5', fx: () => { board(1); pop(0.5); return 'Skocznia jest gotowa na trudne warunki. Delegat FIS chwali organizację.'; } }, fail: { hint: 'popularność −0,5', fx: () => { pop(-0.5); return 'Mimo siatek wiatr skrócił zawody.'; } } },
+        { t: 'Zaryzykować', odds: () => [B(0.55)], ok: { hint: 'popularność +0,5', fx: () => { pop(0.5); return 'Wiatr okazał się łaskawszy, niż straszyły prognozy.'; } }, fail: { hint: 'popularność −2, −10 tys. € (zwroty biletów)', fx: () => { pop(-2); money(-10000, 'Zwroty biletów'); return 'Wichura skróciła zawody, część kibiców żąda zwrotu biletów.'; } } },
       ],
     },
     {
@@ -1002,9 +1042,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} boi się mamuta`,
       text: (c) => `Przed weekendem lotów ${nm(J(c.jid))} (${age(J(c.jid))} l.) przyznał trenerom, że na skoczni mamuciej czuje się niepewnie. Przy 230 metrach każdy błąd w locie kosztuje dużo.`,
       choices: [
-        { t: 'Indywidualne zajęcia z lotów', hint: '−15 tys. €, loty +, morale +', cost: () => 15000, fx: (c) => { const j = J(c.jid); money(-15000, 'Zajęcia z lotów: ' + nm(j)); attr(j, 'flying', 2.5); morale(j, 5); return 'Analiza wideo i spokojne skoki treningowe zrobiły swoje – zawodnik czuje się pewniej.'; } },
-        { t: 'Odpuścić mu ten weekend', hint: 'nie wystartuje, morale +', fx: (c) => { const j = J(c.jid); suspend(j, 1); morale(j, 4); return 'Zawodnik zostaje w kraju i trenuje na normalnej skoczni.'; } },
-        { t: 'Nie ma wyjścia – musi skakać', hint: '50%: przełamanie (loty ++), 50%: morale −−', fx: (c) => { const j = J(c.jid); if (chance(0.5)) { attr(j, 'flying', 3.5); morale(j, 8); return 'Po pierwszym skoku za 200 m zawodnik nie może przestać się uśmiechać!'; } morale(j, -10); form(j, -1.5); return 'Skoki były asekuracyjne, a zawodnik wrócił przybity.'; } },
+        { t: 'Indywidualne zajęcia z lotów', cost: () => 15000, pay: 'Zajęcia z lotów', odds: (c) => [B(0.55), S('coachA'), MEN(J(c.jid))], ok: { hint: 'loty +2,5, morale +5', fx: (c) => { const j = J(c.jid); attr(j, 'flying', 2.5); morale(j, 5); return 'Analiza wideo i spokojne skoki treningowe zrobiły swoje – zawodnik czuje się pewniej.'; } }, fail: { hint: 'loty +0,8', fx: (c) => { attr(J(c.jid), 'flying', 0.8); return 'Trochę lepiej, ale strach nie minął.'; } } },
+        { t: 'Odpuścić mu ten weekend', hint: 'nie wystartuje, morale +4', fx: (c) => { const j = J(c.jid); suspend(j, 1); morale(j, 4); return 'Zawodnik zostaje w kraju i trenuje na normalnej skoczni.'; } },
+        { t: 'Nie ma wyjścia – musi skakać', odds: (c) => [B(0.4), MEN(J(c.jid), 0.5), TR(J(c.jid), 'bigstage', 0.1)], ok: { hint: 'przełamanie: loty +3,5, morale +8', fx: (c) => { const j = J(c.jid); attr(j, 'flying', 3.5); morale(j, 8); return 'Po pierwszym skoku za 200 m zawodnik nie może przestać się uśmiechać!'; } }, fail: { hint: 'morale −10, forma −1,5', fx: (c) => { const j = J(c.jid); morale(j, -10); form(j, -1.5); return 'Skoki były asekuracyjne, a zawodnik wrócił przybity.'; } } },
       ],
     },
     {
@@ -1014,9 +1054,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} po upadku`,
       text: (c) => `${nm(J(c.jid))} upadł w konkursie ${c.ev}. Lekarze nie stwierdzili urazu, ale zawodnik przyznaje, że w głowie została blokada przy lądowaniu.`,
       choices: [
-        { t: 'Sesje z psychologiem sportu', hint: '−8 tys. €, morale +, psychika +', cost: () => 8000, fx: (c) => { const j = J(c.jid); money(-8000, 'Psycholog: ' + nm(j)); morale(j, 6); attr(j, 'mental', 1); return 'Rozmowy pomogły – zawodnik znów skacze bez hamulców.'; } },
-        { t: 'Tydzień przerwy od startów', hint: 'opuści tydzień, zmęczenie −−', fx: (c) => { const j = J(c.jid); suspend(j, 1); fatigue(j, -25); return 'Zawodnik odpoczywa i spokojnie wraca do skakania na treningach.'; } },
-        { t: 'Od razu z powrotem na skocznię', hint: '60%: bez śladu, 40%: lądowanie − i forma −', fx: (c) => { const j = J(c.jid); if (chance(0.6)) { morale(j, 3); return '„Najlepiej od razu wsiąść na rower” – i zadziałało.'; } attr(j, 'landing', -1); form(j, -2); return 'Strach został – skoki są krótsze, a lądowania niepewne.'; } },
+        { t: 'Sesje z psychologiem sportu', cost: () => 8000, pay: 'Psycholog po upadku', odds: () => [B(0.55), S('psych', 0.5)], ok: { hint: 'morale +6, psychika +1', fx: (c) => { const j = J(c.jid); morale(j, 6); attr(j, 'mental', 1); return 'Rozmowy pomogły – zawodnik znów skacze bez hamulców.'; } }, fail: { hint: 'morale +2', fx: (c) => { morale(J(c.jid), 2); return 'Blokada mija powoli.'; } } },
+        { t: 'Tydzień przerwy od startów', hint: 'opuści tydzień, zmęczenie −25', fx: (c) => { const j = J(c.jid); suspend(j, 1); fatigue(j, -25); return ''; }, odds: () => [B(0.6)], ok: { hint: 'morale +3', fx: (c) => { morale(J(c.jid), 3); return 'Zawodnik spokojnie wrócił do skakania na treningach.'; } }, fail: { hint: 'forma −1', fx: (c) => { form(J(c.jid), -1); return 'Przerwa wybiła go z rytmu.'; } } },
+        { t: 'Od razu z powrotem na skocznię', odds: (c) => [B(0.5), MEN(J(c.jid), 0.5), MOR(J(c.jid), 0.2)], ok: { hint: 'bez śladu (morale +3)', fx: (c) => { morale(J(c.jid), 3); return '„Najlepiej od razu wsiąść na rower" – i zadziałało.'; } }, fail: { hint: 'lądowanie −1, forma −2', fx: (c) => { const j = J(c.jid); attr(j, 'landing', -1); form(j, -2); return 'Strach został – skoki są krótsze, a lądowania niepewne.'; } } },
       ],
     },
     {
@@ -1025,9 +1065,9 @@ SJM.EV = (function () {
       title: () => 'Czwarte miejsce w drużynówce',
       text: (c) => `W konkursie ${c.ev} zabrakło nam ${U.fmt1(c.diff).replace('.', ',')} pkt do podium. Najbardziej bolesne miejsce w sporcie. Zawodnicy są przybici, a media pytają o ustawienie składu.`,
       choices: [
-        { t: 'Dodatkowe treningi drużynowe', hint: 'trening +3% (6 tyg.), zmęczenie kadry A +', fx: () => { mod('train', 0.03, 6, 'Treningi drużynowe po 4. miejscu'); group('A').forEach((x) => fatigue(x, 6)); return 'Kadra trenuje w dodatkowych blokach. Następnym razem podium!'; } },
-        { t: 'Wspólna kolacja i podziękowania', hint: '−4 tys. €, morale kadry A +', cost: () => 4000, fx: () => { money(-4000, 'Kolacja kadry'); group('A').forEach((x) => morale(x, 5)); return 'Atmosfera się poprawiła – zawodnicy wiedzą, że byli blisko.'; } },
-        { t: 'Publicznie wskazać najsłabsze ogniwo', hint: 'zarząd +, morale kadry A −', fx: () => { board(1); group('A').forEach((x) => morale(x, -4)); return 'Zarząd docenia konkret, ale w szatni zrobiło się chłodno.'; } },
+        { t: 'Dodatkowe treningi drużynowe', hint: 'zmęczenie kadry A +6', fx: () => { group('A').forEach((x) => fatigue(x, 6)); return ''; }, odds: () => [B(0.55), S('coachA')], ok: { hint: 'trening +3% (6 tyg.)', fx: () => { mod('train', 0.03, 6, 'Treningi drużynowe po 4. miejscu'); return 'Kadra trenuje w dodatkowych blokach. Następnym razem podium!'; } }, fail: { hint: 'trening +0,5% (6 tyg.)', fx: () => { mod('train', 0.005, 6, 'Treningi drużynowe po 4. miejscu'); return 'Dodatkowe treningi dały niewiele.'; } } },
+        { t: 'Wspólna kolacja i podziękowania', cost: () => 4000, pay: 'Kolacja kadry', odds: () => [B(0.7)], ok: { hint: 'morale kadry A +5', fx: () => { group('A').forEach((x) => morale(x, 5)); return 'Atmosfera się poprawiła – zawodnicy wiedzą, że byli blisko.'; } }, fail: { hint: 'morale kadry A +1', fx: () => { group('A').forEach((x) => morale(x, 1)); return 'Kolacja upłynęła w ponurej atmosferze.'; } } },
+        { t: 'Publicznie wskazać najsłabsze ogniwo', hint: 'zarząd +1', fx: () => { board(1); return ''; }, odds: () => [B(0.35)], ok: { hint: 'morale kadry A −2', fx: () => { group('A').forEach((x) => morale(x, -2)); return 'Zawodnicy przyjęli konkretną krytykę.'; } }, fail: { hint: 'morale kadry A −6', fx: () => { group('A').forEach((x) => morale(x, -6)); return 'W szatni zrobiło się bardzo chłodno.'; } } },
       ],
     },
 
@@ -1038,9 +1078,9 @@ SJM.EV = (function () {
       title: (c) => `${nm(J(c.jid))} gwiazdą internetu`,
       text: (c) => `Filmy, które ${nm(J(c.jid))} (${age(J(c.jid))} l.) wrzuca z zawodów i treningów, oglądają setki tysięcy ludzi. Marki dopytują o współpracę, a trener narzeka, że telefon jest ważniejszy od rozgrzewki.`,
       choices: [
-        { t: 'Szkolenie medialne i jasne zasady', hint: '−6 tys. €, popularność +', cost: () => 6000, fx: () => { money(-6000, 'Szkolenie medialne'); pop(2); return 'Zawodnik nagrywa dalej, ale nie w czasie treningu. Kibiców przybywa.'; } },
-        { t: 'Niech nagrywa, ile chce', hint: 'popularność ++, morale +, forma −', fx: (c) => { const j = J(c.jid); pop(3); morale(j, 6); form(j, -1.5); return 'Zasięgi rosną, skoki – niekoniecznie.'; } },
-        { t: 'Zakaz telefonów na zgrupowaniach', hint: 'forma +, morale −', fx: (c) => { const j = J(c.jid); form(j, 1); morale(j, -8); return 'Na zgrupowaniu panuje skupienie. Zawodnik jest obrażony.'; } },
+        { t: 'Szkolenie medialne i jasne zasady', cost: () => 6000, pay: 'Szkolenie medialne', odds: () => [B(0.65)], ok: { hint: 'popularność +2', fx: () => { pop(2); return 'Zawodnik nagrywa dalej, ale nie w czasie treningu. Kibiców przybywa.'; } }, fail: { hint: 'popularność +0,5', fx: () => { pop(0.5); return 'Nowe zasady ograniczyły zasięgi.'; } } },
+        { t: 'Niech nagrywa, ile chce', hint: 'popularność +2,5, morale +6', fx: (c) => { pop(2.5); morale(J(c.jid), 6); return 'Zasięgi rosną.'; }, odds: (c) => [B(0.4), MEN(J(c.jid))], ok: { hint: 'forma −0,5', fx: (c) => { form(J(c.jid), -0.5); return 'Skoki też się trzymają.'; } }, fail: { hint: 'forma −2', fx: (c) => { form(J(c.jid), -2); return 'Skoki – niekoniecznie.'; } } },
+        { t: 'Zakaz telefonów na zgrupowaniach', hint: 'morale −8', fx: (c) => { morale(J(c.jid), -8); return ''; }, odds: () => [B(0.6), S('coachA', 0.2)], ok: { hint: 'forma +1,5', fx: (c) => { form(J(c.jid), 1.5); return 'Na zgrupowaniu panuje skupienie.'; } }, fail: { hint: 'bez efektu – nagrywa po kryjomu', fx: () => 'Zawodnik nagrywa po kryjomu i jest obrażony.' } },
       ],
     },
     {
@@ -1057,8 +1097,8 @@ SJM.EV = (function () {
       title: () => 'Wyjazd kibiców na zawody',
       text: () => 'Stowarzyszenie kibiców organizuje autokary na najbliższy weekend Pucharu Świata. Prosi federację o dofinansowanie biletów dla dzieci z klubów.',
       choices: [
-        { t: 'Dofinansować', hint: '−10 tys. €, popularność +, morale kadry A +', cost: () => 10000, fx: () => { money(-10000, 'Dofinansowanie wyjazdu kibiców'); pop(2); group('A').forEach((x) => morale(x, 3)); return 'Nasze flagi zapełniły pół trybuny. Zawodnicy czuli się jak u siebie.'; } },
-        { t: 'Gadżety, ale bez pieniędzy', hint: 'popularność +', fx: () => { pop(0.5); return 'Kibice dostali czapki i szaliki kadry.'; } },
+        { t: 'Dofinansować', cost: () => 10000, pay: 'Dofinansowanie wyjazdu kibiców', hint: 'popularność +1,5', fx: () => { pop(1.5); return ''; }, odds: () => [B(0.6)], ok: { hint: 'morale kadry A +3', fx: () => { group('A').forEach((x) => morale(x, 3)); return 'Nasze flagi zapełniły pół trybuny. Zawodnicy czuli się jak u siebie.'; } }, fail: { hint: 'bez wpływu na kadrę', fx: () => 'Kibice dojechali, ale pogoda nie dopisała.' } },
+        { t: 'Gadżety, ale bez pieniędzy', odds: () => [B(0.5)], ok: { hint: 'popularność +0,5', fx: () => { pop(0.5); return 'Kibice dostali czapki i szaliki kadry.'; } }, fail: { hint: 'popularność −0,5', fx: () => { pop(-0.5); return 'Kibice liczyli na więcej.'; } } },
       ],
     },
     {
@@ -1067,8 +1107,8 @@ SJM.EV = (function () {
       title: () => 'Miejsce w komitecie skoków FIS',
       text: () => 'Zwolniło się miejsce w komitecie skoków narciarskich FIS. Federacja może zgłosić kandydata, ale kampania wśród innych federacji kosztuje.',
       choices: [
-        { t: 'Zgłosić kandydata i prowadzić kampanię', hint: '−30 tys. €, 60%: zarząd ++, ryzyko dyskwalifikacji −25% (40 tyg.)', cost: () => 30000, fx: () => { money(-30000, 'Kampania do komitetu FIS'); if (chance(0.6)) { board(4); mod('dsq', -0.25, 40, 'Nasz człowiek w komitecie FIS'); return 'Nasz kandydat wszedł do komitetu. Znamy zmiany w przepisach sprzętowych z wyprzedzeniem.'; } board(-1); return 'Przegraliśmy głosowanie o kilka głosów.'; } },
-        { t: 'Poprzeć kandydata innego kraju', hint: 'zarząd +', fx: () => { board(1); return 'Sojusznicy zapamiętają nasze poparcie.'; } },
+        { t: 'Zgłosić kandydata i prowadzić kampanię', cost: () => 30000, pay: 'Kampania do komitetu FIS', odds: () => [B(0.5), BRD(0.3), POP(0.2)], ok: { hint: 'zarząd +4, ryzyko DSQ −25% (40 tyg.)', fx: () => { board(4); mod('dsq', -0.25, 40, 'Nasz człowiek w komitecie FIS'); return 'Nasz kandydat wszedł do komitetu. Znamy zmiany w przepisach sprzętowych z wyprzedzeniem.'; } }, fail: { hint: 'zarząd −1', fx: () => { board(-1); return 'Przegraliśmy głosowanie o kilka głosów.'; } } },
+        { t: 'Poprzeć kandydata innego kraju', odds: () => [B(0.6)], ok: { hint: 'zarząd +1, ryzyko DSQ −10% (20 tyg.)', fx: () => { board(1); mod('dsq', -0.1, 20, 'Sojusznik w komitecie FIS'); return 'Nasz sojusznik wszedł do komitetu i pamięta o poparciu.'; } }, fail: { hint: 'brak efektu', fx: () => 'Poparty kandydat przegrał.' } },
       ],
     },
 
@@ -1079,8 +1119,8 @@ SJM.EV = (function () {
       title: () => 'Dietetyk sportowy',
       text: () => 'Dietetyk z klubu piłkarskiej ekstraklasy proponuje kadrze plan żywieniowy: bezpieczna waga, więcej energii na treningach, mniej urazów przeciążeniowych.',
       choices: [
-        { t: 'Zatrudnić na pół roku', hint: '−35 tys. €, ryzyko kontuzji −15%, trening +2% (20 tyg.)', cost: () => 35000, fx: () => { money(-35000, 'Dietetyk sportowy'); mod('injury', -0.15, 20, 'Plan żywieniowy'); mod('train', 0.02, 20, 'Plan żywieniowy'); return 'Zawodnicy jedzą mądrzej i mają więcej siły na treningach.'; } },
-        { t: 'Jednorazowe konsultacje', hint: '−6 tys. €, ryzyko kontuzji −5% (8 tyg.)', cost: () => 6000, fx: () => { money(-6000, 'Konsultacje dietetyczne'); mod('injury', -0.05, 8, 'Konsultacje dietetyczne'); return 'Każdy zawodnik dostał indywidualne zalecenia.'; } },
+        { t: 'Zatrudnić na pół roku', cost: () => 35000, pay: 'Dietetyk sportowy', odds: () => [B(0.7)], ok: { hint: 'ryzyko kontuzji −15%, trening +2% (20 tyg.)', fx: () => { mod('injury', -0.15, 20, 'Plan żywieniowy'); mod('train', 0.02, 20, 'Plan żywieniowy'); return 'Zawodnicy jedzą mądrzej i mają więcej siły na treningach.'; } }, fail: { hint: 'ryzyko kontuzji −8% (20 tyg.)', fx: () => { mod('injury', -0.08, 20, 'Plan żywieniowy'); return 'Zawodnicy niechętnie trzymają się diety.'; } } },
+        { t: 'Jednorazowe konsultacje', cost: () => 6000, pay: 'Konsultacje dietetyczne', hint: 'ryzyko kontuzji −5% (8 tyg.)', fx: () => { mod('injury', -0.05, 8, 'Konsultacje dietetyczne'); return 'Każdy zawodnik dostał indywidualne zalecenia.'; } },
         { t: 'Nie potrzebujemy', hint: 'brak efektu', fx: () => 'Zostajemy przy stołówce hotelowej.' },
       ],
     },
@@ -1090,8 +1130,8 @@ SJM.EV = (function () {
       title: () => 'Kradzież nart z busa',
       text: () => 'W nocy przed wyjazdem ktoś włamał się do busa serwisowego. Zniknęły narty i kombinezony części kadry A.',
       choices: [
-        { t: 'Ekspresowy zakup nowego sprzętu', hint: '−45 tys. €', cost: () => 45000, fx: () => { money(-45000, 'Nowy sprzęt po kradzieży'); return 'Serwismeni pracowali całą noc – wszyscy wystartują na nowym sprzęcie.'; } },
-        { t: 'Skakać na zapasowym sprzęcie', hint: 'sprzęt −0,5 (4 tyg.)', fx: () => { mod('equip', -0.5, 4, 'Zapasowy sprzęt po kradzieży'); return 'Zapasowe narty są starsze i wolniejsze na progu.'; } },
+        { t: 'Ekspresowy zakup nowego sprzętu', cost: () => 45000, pay: 'Nowy sprzęt po kradzieży', hint: 'sprzęt bez strat', fx: () => 'Serwismeni pracowali całą noc – wszyscy wystartują na nowym sprzęcie.' },
+        { t: 'Skakać na zapasowym sprzęcie', odds: () => [B(0.35), S('tech', 0.4)], ok: { hint: 'sprzęt −0,2 (4 tyg.)', fx: () => { mod('equip', -0.2, 4, 'Zapasowy sprzęt po kradzieży'); return 'Serwismeni wycisnęli z zapasowych nart, ile się dało.'; } }, fail: { hint: 'sprzęt −0,6 (5 tyg.)', fx: () => { mod('equip', -0.6, 5, 'Zapasowy sprzęt po kradzieży'); return 'Zapasowe narty są starsze i wolniejsze na progu.'; } } },
       ],
     },
     {
@@ -1100,8 +1140,8 @@ SJM.EV = (function () {
       title: () => 'Psycholog sportu dla kadry A',
       text: () => 'Znany psycholog, który pracował z medalistami olimpijskimi, proponuje cykl warsztatów z koncentracji i radzenia sobie z presją.',
       choices: [
-        { t: 'Warsztaty dla całej kadry A', hint: '−40 tys. €, psychika kadry A +', cost: () => 40000, fx: () => { money(-40000, 'Warsztaty z psychologiem'); group('A').forEach((x) => { attr(x, 'mental', 1.5); morale(x, 3); }); return 'Zawodnicy uczą się rutyn przed skokiem i oddychania na belce.'; } },
-        { t: 'Tylko dla najmłodszych w kadrze', hint: '−15 tys. €, psychika młodych +', cost: () => 15000, fx: () => { money(-15000, 'Warsztaty z psychologiem (młodzi)'); my().filter((x) => (x.group === 'A' || x.group === 'B') && age(x) <= 22).forEach((x) => attr(x, 'mental', 2)); return 'Młodzi zawodnicy są wyraźnie spokojniejsi na zawodach.'; } },
+        { t: 'Warsztaty dla całej kadry A', cost: () => 40000, pay: 'Warsztaty z psychologiem', odds: () => [B(0.6), S('psych', 0.2)], ok: { hint: 'psychika kadry A +1,5, morale +3', fx: () => { group('A').forEach((x) => { attr(x, 'mental', 1.5); morale(x, 3); }); return 'Zawodnicy uczą się rutyn przed skokiem i oddychania na belce.'; } }, fail: { hint: 'psychika kadry A +0,5', fx: () => { group('A').forEach((x) => attr(x, 'mental', 0.5)); return 'Część zawodników nie przekonała się do metod psychologa.'; } } },
+        { t: 'Tylko dla najmłodszych w kadrze', cost: () => 15000, pay: 'Warsztaty z psychologiem (młodzi)', odds: () => [B(0.65), S('psych', 0.2)], ok: { hint: 'psychika młodych +2', fx: () => { my().filter((x) => (x.group === 'A' || x.group === 'B') && age(x) <= 22).forEach((x) => attr(x, 'mental', 2)); return 'Młodzi zawodnicy są wyraźnie spokojniejsi na zawodach.'; } }, fail: { hint: 'psychika młodych +0,5', fx: () => { my().filter((x) => (x.group === 'A' || x.group === 'B') && age(x) <= 22).forEach((x) => attr(x, 'mental', 0.5)); return 'Młodzi traktowali warsztaty jak wagary.'; } } },
         { t: 'Odmówić', hint: 'brak efektu', fx: () => 'Psycholog trafi do innej federacji.' },
       ],
     },
@@ -1111,7 +1151,7 @@ SJM.EV = (function () {
       title: (c) => `Kadra ${natName(c.nat)} chce trenować u nas`,
       text: (c) => `Reprezentacja (${natName(c.nat)}) szuka igelitu na letnie zgrupowanie i pyta o nasze skocznie. Zapłaci za wynajem, ale nasi zawodnicy będą mieli mniej czasu na skoczni.`,
       choices: [
-        { t: 'Wynająć i trenować razem', hint: '+25 tys. €, trening +2% (6 tyg.)', fx: () => { money(25000, 'Wynajem skoczni zagranicznej kadrze'); mod('train', 0.02, 6, 'Wspólne treningi z czołową kadrą'); return 'Nasi zawodnicy podpatrują technikę rywali. Trenerzy wymieniają się doświadczeniami.'; } },
+        { t: 'Wynająć i trenować razem', hint: '+25 tys. €', fx: () => { money(25000, 'Wynajem skoczni zagranicznej kadrze'); return ''; }, odds: () => [B(0.5), S('coachA')], ok: { hint: 'trening +2% (6 tyg.)', fx: () => { mod('train', 0.02, 6, 'Wspólne treningi z czołową kadrą'); return 'Nasi zawodnicy podpatrują technikę rywali.'; } }, fail: { hint: 'trening −1% (4 tyg.) – to goście podpatrzyli nas', fx: () => { mod('train', -0.01, 4, 'Skocznia zajęta przez gości'); return 'To raczej goście podpatrzyli nasze metody.'; } } },
         { t: 'Wynająć w wolnych godzinach', hint: '+40 tys. €, trening −2% (4 tyg.)', fx: () => { money(40000, 'Wynajem skoczni zagranicznej kadrze'); mod('train', -0.02, 4, 'Skocznia zajęta przez gości'); return 'Budżet się cieszy, nasi trenują w gorszych godzinach.'; } },
         { t: 'Odmówić', hint: 'brak efektu', fx: () => 'Skocznie zostają do naszej dyspozycji.' },
       ],
@@ -1125,6 +1165,8 @@ SJM.EV = (function () {
     return w.events.map((ev) => ({ ev, res: s.results[ev.id] })).filter((x) => x.res && x.res.ranking && x.res.ranking.length);
   }
   const byId = Object.fromEntries(T.map((t) => [t.id, t]));
+  // fx z szablonu = skutek pewny (c.now); c.fx(ctx, forced) wykonuje całą decyzję (koszt + pewne + losowanie)
+  for (const t of T) for (const c of t.choices || []) { c.now = c.fx; c.fx = (ctx, forced) => outcome(c, ctx, forced).text; }
 
   // ---------- Silnik ----------
   function trigger(t, ctx) {
@@ -1197,7 +1239,13 @@ SJM.EV = (function () {
     const t = byId[p.id];
     return t.choices.map((c) => {
       const cost = c.cost ? c.cost(p.ctx) : 0;
-      return { label: c.t, hint: c.hint, cost, disabled: cost > 0 && P().budget < cost };
+      let o = null;
+      try { o = oddsOf(c, p.ctx); } catch (e) { console.error(e); }
+      return {
+        label: c.t, hint: c.hint || '', cost, disabled: cost > 0 && P().budget < cost,
+        chance: o ? o.p : null, factors: o ? o.factors : [],
+        okHint: c.ok ? c.ok.hint : '', failHint: c.fail ? c.fail.hint : '',
+      };
     });
   }
   function resolve(idx, choiceIdx) {
@@ -1208,12 +1256,13 @@ SJM.EV = (function () {
     const c = t.choices[choiceIdx];
     const cost = c.cost ? c.cost(p.ctx) : 0;
     if (cost > 0 && P().budget < cost) return { error: 'Brak środków na tę decyzję.' };
-    let res;
-    try { res = c.fx(p.ctx); } catch (e) { console.error(e); res = 'Decyzja została podjęta.'; }
+    let r;
+    try { r = outcome(c, p.ctx); } catch (e) { console.error(e); r = { text: 'Decyzja została podjęta.', p: null }; }
+    const res = rollLine(r) + r.text;
     cleanupNominations();
     d.pending = d.pending.filter((x) => x !== p);
     M.news(p.title, `${p.text}<br><br><b>Decyzja:</b> ${c.t}<br>${res}`, 'event');
-    return { text: res };
+    return { text: res, chance: r.p, success: r.success };
   }
 
   // usuwa z nominacji zawodników, którzy odeszli lub zmienili barwy
@@ -1251,5 +1300,5 @@ SJM.EV = (function () {
     return delta;
   }
 
-  return { roll, pending, choicesOf, resolve, seasonEnd, TEMPLATES: T, data };
+  return { roll, pending, choicesOf, resolve, seasonEnd, TEMPLATES: T, data, oddsOf };
 })();

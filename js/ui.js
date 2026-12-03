@@ -1421,9 +1421,17 @@ SJM.UI = (function () {
     openModal(`<div class="row between"><span class="pill">${CAT_ICONS[p.cat] || '❗'} ${esc(p.cat)}</span><span class="small muted">${list.length > 1 ? `decyzja 1 z ${list.length}` : ''}</span></div>
       <h2 class="mt">${esc(p.title)}</h2>
       <p style="line-height:1.6">${p.text}</p>
-      <div class="decisions">${ch.map((c, i) => `<button class="decision" data-act="decide" data-c="${i}" ${c.disabled ? 'disabled' : ''}>
-        <b>${esc(c.label)}</b><span class="small muted">${esc(c.hint || '')}${c.cost && !(c.hint || "").includes("€") ? ` · koszt ${U.money(c.cost)}` : ""}${c.disabled ? ' · <span class="neg">brak środków</span>' : ''}</span></button>`).join('')}</div>
-      <p class="small muted mt">Budżet: ${U.money(st().player.budget)}</p>`);
+      <div class="decisions">${ch.map((c, i) => {
+        const sure = [c.cost ? `koszt ${U.money(c.cost)}` : '', c.hint ? esc(c.hint) : ''].filter(Boolean).join(' · ');
+        const pc = c.chance == null ? null : Math.round(c.chance * 100);
+        const fac = c.factors.map((f, k) => `${esc(f.label)} ${k === 0 ? '' : f.v >= 0 ? '+' : '−'}${Math.abs(Math.round(f.v * 100))}%`);
+        return `<button class="decision" data-act="decide" data-c="${i}" ${c.disabled ? 'disabled' : ''}>
+        <span class="row between" style="width:100%;gap:10px"><b>${esc(c.label)}</b>${pc != null ? `<span class="odds ${pc >= 65 ? 'hi' : pc >= 40 ? 'mid' : 'lo'}" title="${fac.join('\n')}">🎲 ${pc}%</span>` : ''}</span>
+        ${sure ? `<span class="small muted">${pc != null ? 'Pewne: ' : ''}${sure}${c.disabled ? ' · <span class="neg">brak środków</span>' : ''}</span>` : c.disabled ? '<span class="small neg">brak środków</span>' : ''}
+        ${pc != null ? `<span class="small"><span class="pos">✔ ${esc(c.okHint || 'powodzenie')}</span><br><span class="neg">✘ ${esc(c.failHint || 'niepowodzenie')}</span></span>
+        <span class="small muted odds-f">${fac.join(' · ')}</span>` : ''}</button>`;
+      }).join('')}</div>
+      <p class="small muted mt">Budżet: ${U.money(st().player.budget)} · 🎲 szansa powodzenia = suma czynników (5–95%), wynik losowany po wyborze</p>`);
   }
 
   function nextWeek() {

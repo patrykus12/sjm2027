@@ -246,6 +246,11 @@ h1 .fl { width: 30px; height: 20px; }
 .decision { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 11px 14px; cursor: pointer; font: inherit; }
 .decision:hover:not(:disabled) { border-color: var(--accent); background: #1f3043; }
 .decision:disabled { opacity: .45; cursor: not-allowed; }
+.decision .odds { flex: none; font-weight: 700; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); }
+.decision .odds.hi { color: #5fd38d; border-color: #2f6b47; }
+.decision .odds.mid { color: #e8c35a; border-color: #6b5a2f; }
+.decision .odds.lo { color: #ef7b6e; border-color: #6b352f; }
+.decision .odds-f { font-size: 11px; opacity: .8; }
 .btn.go.warnbtn { background: var(--warn); border-color: var(--warn); color: #241600; animation: pulse 1.6s infinite; }
 @keyframes pulse { 50% { filter: brightness(1.18); } }
 .card.attention { border-color: var(--warn); }
