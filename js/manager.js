@@ -17,6 +17,11 @@ SJM.M = (function () {
     const s = st();
     if (!s) return;
     W.syncNations(s);
+    // skocznie z igelitem w danych (np. Courchevel) – jednorazowo w starszych zapisach (potem igelit można zdjąć)
+    if (s.player && !s.player.igelitData) {
+      s.player.igelitData = true;
+      for (const h of s.player.hills || []) { const d = SJM.HILLS.find((x) => x.id === h.id); if (d && d.igelit && h.builtin) h.igelit = true; }
+    }
     if (s.standings) { s.standings.sgp = s.standings.sgp || {}; s.standings.scoc = s.standings.scoc || {}; }
     // Puchar Narodów LGP (starsze zapisy): odtworzony z rozegranych konkursów LGP
     if (s.standings && !s.standings.snc) {
@@ -110,7 +115,7 @@ SJM.M = (function () {
         const mine = p.hills.find((x) => x.id === h.id);
         if (mine) { if (mine.builtin && (mine.K !== h.K || mine.HS !== h.HS)) { mine.K = h.K; mine.HS = h.HS; mine.type = W.hillType(h.K); } if (mine.builtin) mine.club = !!h.club; continue; }
         p.hills.push({ id: h.id, name: h.name, city: h.city, K: h.K, HS: h.HS, type: W.hillType(h.K), condition: U.randInt(65, 90),
-          igelit: h.K < 170 && Math.random() < 0.75, lights: h.K >= 100 || Math.random() < 0.6, builtin: true, club: !!h.club });
+          igelit: !!h.igelit || (h.K < 170 && Math.random() < 0.75), lights: h.K >= 100 || Math.random() < 0.6, builtin: true, club: !!h.club });
         added.push(/HS\d+/.test(h.name) ? h.name : h.name + ' HS' + h.HS);
       }
       if (added.length) {

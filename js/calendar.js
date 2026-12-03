@@ -171,7 +171,7 @@ SJM.CAL = (function () {
     if (!h || h.K < MIN_K[cycle]) return false;
     if (h.K >= 170 && (cycle !== 'WC' || def.summer)) return false;
     if (cycle === 'WC' && FIXED_WC.has(id)) return false;
-    if (def.summer) return isMine(id) ? !!h.igelit : SUMMER_VENUES.has(id) || /^oly/.test(id);
+    if (def.summer) return isMine(id) ? !!h.igelit : SUMMER_VENUES.has(id) || !!h.igelit || /^oly/.test(id);
     return true;
   }
   // waga kandydatury – jeden wzór dla gracza i AI: popularność skoków w kraju, tradycja obiektu, duża skocznia, kolejność

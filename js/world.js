@@ -358,7 +358,7 @@ SJM.W = (function () {
   function initialPlayerHills(nat, season) {
     const hills = SJM.HILLS.filter((h) => h.nation === nat).map((h) => ({
       id: h.id, name: h.name, city: h.city, K: h.K, HS: h.HS, type: hillType(h.K),
-      condition: h.K >= 85 && !h.club ? U.randInt(80, 96) : U.randInt(72, 96), igelit: hillType(h.K) !== "flying" && Math.random() < 0.75, lights: h.K >= 100 || Math.random() < 0.6, builtin: true, club: !!h.club,
+      condition: h.K >= 85 && !h.club ? U.randInt(80, 96) : U.randInt(72, 96), igelit: !!h.igelit || (hillType(h.K) !== "flying" && Math.random() < 0.75), lights: h.K >= 100 || Math.random() < 0.6, builtin: true, club: !!h.club,
     }));
     const n = nationData(nat);
     const site = SJM.HILL_SITES[nat] || { hist: [], cities: [] };
