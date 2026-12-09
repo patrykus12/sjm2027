@@ -1529,7 +1529,7 @@ SJM.UI = (function () {
       case 'build': return result(M.buildHill($('#build-type').value, $('#build-city').value.trim()), 'Rozpoczęto budowę');
       case 'bid': return result(M.bid(d.level, $('#bid-' + d.level).value), 'Kandydatura złożona');
       case 'unbid': return result(M.unbid(d.level, d.hill), 'Kandydatura wycofana');
-      case 'save': return SJM.SAVE.save('manual').then((ok) => { if (ok) toast('Gra zapisana'); });
+      case 'save': return SJM.MAIN.showSave();
       case 'menu': return SJM.MAIN.showMenu();
     }
   }

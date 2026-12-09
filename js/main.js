@@ -1,12 +1,18 @@
 // ===== Zapis gry, menu, start =====
+// Zapisy: każda kariera ma własny autozapis (klucz auto:<id kariery>), do tego dowolnie wiele zapisów ręcznych
+// z nazwą (save:<znacznik czasu>). Stan gry – IndexedDB, metadane i spis zapisów – localStorage.
 SJM.SAVE = (function () {
   const KEY = 'sjm2027:';
   function serialize() {
     return JSON.stringify(SJM.state, (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : v));
   }
-  function meta(st) {
+  function careerId(st) {
+    if (!st.careerId) st.careerId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    return st.careerId;
+  }
+  function meta(st, extra) {
     const n = SJM.W.nationData(st.nation);
-    return { nation: n.name, flag: st.nation, manager: st.manager.name, season: st.season, week: st.week + 1, at: Date.now() };
+    return { nation: n.name, flag: st.nation, manager: st.manager.name, season: st.season, week: st.week + 1, at: Date.now(), career: careerId(st), ...extra };
   }
   // Stan gry trzymamy w IndexedDB (localStorage ma limit ~5 mln znaków i nie mieścił autozapisu
   // razem z ręcznym zapisem). W localStorage zostają tylko małe metadane slotów.
@@ -28,41 +34,95 @@ SJM.SAVE = (function () {
       tx.onerror = tx.onabort = () => rej(tx.error);
     }));
   }
-  function save(slot) {
-    const data = serialize(), m = JSON.stringify(meta(SJM.state));
-    return idb('readwrite', (s) => s.put(data, slot))
-      .then(() => { localStorage.setItem(KEY + slot + ':meta', m); return true; })
+  // spis zapisów (klucze slotów)
+  function index() {
+    try { const v = JSON.parse(localStorage.getItem(KEY + 'index') || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  }
+  function setIndex(keys) { try { localStorage.setItem(KEY + 'index', JSON.stringify([...new Set(keys)])); } catch (e) { /* brak miejsca */ } }
+  function info(slot) {
+    try { const m = localStorage.getItem(KEY + slot + ':meta'); return m ? JSON.parse(m) : null; } catch (e) { return null; }
+  }
+  function writeSlot(slot, data, m) {
+    return idb('readwrite', (s) => s.put(data, slot)).then(() => {
+      localStorage.setItem(KEY + slot + ':meta', JSON.stringify(m));
+      setIndex(index().concat(slot));
+      return slot;
+    });
+  }
+  // save('auto') – autozapis bieżącej kariery; save('new', nazwa) – nowy zapis ręczny; save(klucz, nazwa) – nadpisanie
+  function save(slot, name) {
+    const st = SJM.state, cid = careerId(st);
+    let key = slot, m;
+    if (slot === 'auto') { key = 'auto:' + cid; m = meta(st, { kind: 'auto' }); }
+    else {
+      if (slot === 'new' || slot === 'manual') key = 'save:' + Date.now().toString(36);
+      const old = info(key);
+      m = meta(st, { kind: 'manual', name: (name || (old && old.name) || defaultName()).slice(0, 60) });
+    }
+    return writeSlot(key, serialize(), m)
+      .then(() => { try { localStorage.setItem(KEY + 'last', key); } catch (e) { /* brak miejsca */ } return true; })
       .catch((e) => {
         console.error(e);
         SJM.UI.toast('Nie udało się zapisać gry (brak miejsca na dysku?). Użyj eksportu do pliku.', true);
         return false;
       });
   }
-  function info(slot) {
-    try { const m = localStorage.getItem(KEY + slot + ':meta'); return m ? JSON.parse(m) : null; } catch (e) { return null; }
+  function defaultName() {
+    const st = SJM.state, n = SJM.W.nationData(st.nation);
+    return `${n.name} – sezon ${st.season}/${String(st.season + 1).slice(2)}, tydz. ${st.week + 1}`;
   }
+  // wszystkie zapisy, najnowsze pierwsze
+  function list() {
+    return index().map((key) => ({ key, ...(info(key) || {}) })).filter((x) => x.flag).sort((a, b) => (b.at || 0) - (a.at || 0));
+  }
+  // ostatnio używany zapis („Kontynuuj”): najnowszy autozapis
+  function latest() { return list().find((x) => x.kind === 'auto') || list()[0] || null; }
   function load(slot) {
     return idb('readonly', (s) => s.get(slot))
-      .then((raw) => { if (!raw) return false; SJM.state = JSON.parse(raw); return true; })
+      .then((raw) => {
+        if (!raw) return false;
+        const st = JSON.parse(raw), m = info(slot);
+        if (!st.careerId) st.careerId = (m && m.career) || (slot.startsWith('auto:') ? slot.slice(5) : undefined);
+        SJM.state = st; careerId(st);
+        try { localStorage.setItem(KEY + 'last', slot); } catch (e) { /* brak miejsca */ }
+        return true;
+      })
       .catch((e) => { console.error(e); return false; });
   }
-  // przeniesienie starych zapisów z localStorage do IndexedDB (zwalnia miejsce)
+  function remove(slot) {
+    return idb('readwrite', (s) => s.delete(slot)).catch((e) => console.error(e)).then(() => {
+      try { localStorage.removeItem(KEY + slot + ':meta'); } catch (e) { /* brak dostępu */ }
+      setIndex(index().filter((k) => k !== slot));
+    });
+  }
+  // stare sloty ('auto', 'manual' – sprzed listy zapisów; dawniej też w localStorage) → nowe klucze
   function migrate() {
-    return Promise.all(['auto', 'manual'].map((slot) => {
+    const old = { auto: 'auto', manual: 'manual' };
+    return Promise.all(Object.keys(old).map((slot) => {
+      const m = info(slot);
+      if (!m) return null;
       let raw = null;
       try { raw = localStorage.getItem(KEY + slot); } catch (e) { /* brak dostępu */ }
-      if (!raw) return null;
-      return idb('readwrite', (s) => s.put(raw, slot))
-        .then(() => localStorage.removeItem(KEY + slot))
-        .catch((e) => console.error(e));
-    }));
+      return idb('readonly', (s) => s.get(slot)).catch(() => null).then((d) => {
+        const data = d || raw;
+        if (!data) return null;
+        let cid = null;
+        try { cid = JSON.parse(data).careerId; } catch (e) { /* uszkodzony zapis */ }
+        cid = cid || 'old' + slot;
+        const key = slot === 'auto' ? 'auto:' + cid : 'save:old';
+        const nm = { ...m, career: cid, kind: slot === 'auto' ? 'auto' : 'manual', name: slot === 'manual' ? 'Zapis ręczny' : undefined };
+        return writeSlot(key, data, nm).then(() => idb('readwrite', (s) => s.delete(slot))).then(() => {
+          try { localStorage.removeItem(KEY + slot); localStorage.removeItem(KEY + slot + ':meta'); } catch (e) { /* brak dostępu */ }
+        });
+      });
+    })).catch((e) => console.error(e));
   }
   // Przenosiny profilu na inny dysk (ESET nie pozwala launcherowi czytać plików profilu przeglądarki):
   // launcher otwiera stary profil w niewidocznym oknie z ?przenies=PORT, gra wysyła mu zapisy,
   // a w nowym profilu dostaje je z powrotem jako window.SJM_IMPORT (plik import.js).
   function handoff(port) {
     const slots = {};
-    return Promise.all(['auto', 'manual'].map((slot) => {
+    return Promise.all(['auto', 'manual'].concat(index()).map((slot) => {
       let raw = null;
       try { raw = localStorage.getItem(KEY + slot); } catch (e) { /* brak dostępu */ }
       return idb('readonly', (s) => s.get(slot)).catch(() => null).then((d) => {
@@ -80,7 +140,10 @@ SJM.SAVE = (function () {
     return Promise.all(Object.keys(imp.slots || {}).map((slot) => {
       const s = imp.slots[slot];
       return idb('readwrite', (st) => st.put(s.data, slot))
-        .then(() => localStorage.setItem(KEY + slot + ':meta', JSON.stringify(s.meta)))
+        .then(() => {
+          localStorage.setItem(KEY + slot + ':meta', JSON.stringify(s.meta));
+          if (slot !== 'auto' && slot !== 'manual') setIndex(index().concat(slot)); // stare sloty dopisze migrate()
+        })
         .catch((e) => console.error(e));
     }));
   }
@@ -106,14 +169,14 @@ SJM.SAVE = (function () {
         try {
           const st = JSON.parse(r.result);
           if (!st.jumpers || !st.nation) throw new Error('zły format');
-          SJM.state = st; cb(true);
+          SJM.state = st; careerId(st); cb(true);
         } catch (e) { alert('Nieprawidłowy plik zapisu.'); cb(false); }
       };
       r.readAsText(f);
     };
     inp.click();
   }
-  return { save, load, info, migrate, handoff, importData, exportFile, importFile };
+  return { save, load, info, list, latest, remove, defaultName, migrate, handoff, importData, exportFile, importFile };
 })();
 
 SJM.MAIN = (function () {
@@ -129,10 +192,35 @@ SJM.MAIN = (function () {
     SJM.UI.go(SJM.state.gameOver ? 'summary' : 'dashboard');
   }
 
-  function slotBtn(slot, label) {
-    const m = SJM.SAVE.info(slot);
+  const seasonLbl = (m) => `sezon ${m.season}/${String(m.season + 1).slice(2)}, tydz. ${m.week}`;
+  function continueBtn() {
+    const m = SJM.SAVE.latest();
     if (!m) return '';
-    return `<button class="btn primary" data-start="load" data-slot="${slot}">${label}: ${SJM.W.flag(m.flag)} ${U.esc(m.nation)} · ${U.esc(m.manager)} · sezon ${m.season}/${String(m.season + 1).slice(2)}, tydz. ${m.week}</button>`;
+    return `<button class="btn primary" data-start="load" data-slot="${U.esc(m.key)}">▶ Kontynuuj: ${SJM.W.flag(m.flag)} ${U.esc(m.nation)} · ${U.esc(m.manager)} · ${seasonLbl(m)}</button>`;
+  }
+  const inGame = () => !document.getElementById('app').classList.contains('hidden');
+  const when = (at) => (at ? new Date(at).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+
+  // lista zapisanych gier (wczytywanie i usuwanie)
+  function showLoad() {
+    const all = SJM.SAVE.list(), cur = inGame() && SJM.state ? SJM.state.careerId : null;
+    const rows = all.map((m) => `<tr${m.career === cur ? ' class="mine"' : ''}>
+        <td>${SJM.W.flag(m.flag)} <b>${U.esc(m.kind === 'auto' ? 'Autozapis' : m.name || 'Zapis')}</b>${m.career === cur ? ' <span class="small muted">(bieżąca kariera)</span>' : ''}<div class="small muted">${U.esc(m.nation)} · ${U.esc(m.manager)} · ${seasonLbl(m)}</div></td>
+        <td class="small muted">${when(m.at)}</td>
+        <td style="white-space:nowrap"><button class="btn small primary" data-start="load" data-slot="${U.esc(m.key)}">Wczytaj</button> <button class="btn small" data-start="del" data-slot="${U.esc(m.key)}" title="Usuń zapis">Usuń</button></td></tr>`).join('');
+    SJM.UI.openModal(`<button class="close" data-start="close">×</button><h2>📂 Wczytaj grę</h2>
+      ${all.length ? `<table>${rows}</table>` : '<p class="muted">Brak zapisanych gier.</p>'}
+      <div class="row mt"><button class="btn" data-start="import">📥 Importuj zapis z pliku</button></div>
+      <p class="small muted mt">Każda kariera ma własny autozapis (po każdym tygodniu). Zapisy ręczne tworzysz w menu: 💾 Zapisz grę.</p>`);
+  }
+  // zapis ręczny: nowy (z nazwą) albo nadpisanie istniejącego
+  function showSave() {
+    const mine = SJM.SAVE.list().filter((m) => m.kind !== 'auto');
+    SJM.UI.openModal(`<button class="close" data-start="close">×</button><h2>💾 Zapisz grę</h2>
+      <div class="row mb"><label>Nazwa zapisu:</label><input type="text" id="save-name" value="${U.esc(SJM.SAVE.defaultName())}" maxlength="60" style="width:340px"> <button class="btn primary" data-start="savenew">Zapisz jako nowy</button></div>
+      ${mine.length ? `<h3>Albo nadpisz istniejący zapis</h3><table>${mine.map((m) => `<tr><td>${SJM.W.flag(m.flag)} <b>${U.esc(m.name || 'Zapis')}</b><div class="small muted">${U.esc(m.nation)} · ${U.esc(m.manager)} · ${seasonLbl(m)}</div></td><td class="small muted">${when(m.at)}</td><td><button class="btn small" data-start="saveover" data-slot="${U.esc(m.key)}">Nadpisz</button></td></tr>`).join('')}</table>` : ''}`);
+    const inp = document.getElementById('save-name');
+    if (inp) { inp.focus(); inp.select(); inp.onkeydown = (e) => { if (e.key === 'Enter') document.querySelector('[data-start=savenew]').click(); e.stopPropagation(); }; }
   }
 
   function showStart() {
@@ -147,7 +235,7 @@ SJM.MAIN = (function () {
       <div class="title">SKI JUMPING <span>MANAGER</span> 2027</div>
       <div class="sub">Poprowadź kadrę narodową skoczków od Pucharu FIS po złoto olimpijskie</div>
       <div class="start-panel">
-        <div class="row mb">${slotBtn('auto', '▶ Kontynuuj (autozapis)')}${slotBtn('manual', '📂 Wczytaj zapis')}<button class="btn" data-start="import">📥 Importuj z pliku</button>${SJM.NAMES ? '<button class="btn" data-start="names">✏️ Edytor nazwisk</button>' : ''}${SJM.UPD ? `<button class="btn" data-start="update" title="Wersja gry: ${SJM.UPD.label(SJM.UPD.cur())}">⬇ Sprawdź aktualizacje</button>` : ''}</div>
+        <div class="row mb">${continueBtn()}${SJM.SAVE.list().length ? `<button class="btn" data-start="loadlist">📂 Wczytaj grę (${SJM.SAVE.list().length})</button>` : ''}<button class="btn" data-start="import">📥 Importuj z pliku</button>${SJM.NAMES ? '<button class="btn" data-start="names">✏️ Edytor nazwisk</button>' : ''}${SJM.UPD ? `<button class="btn" data-start="update" title="Wersja gry: ${SJM.UPD.label(SJM.UPD.cur())}">⬇ Sprawdź aktualizacje</button>` : ''}</div>
         <div class="card mb"><h2>Nowa gra</h2>
           <div class="row mb"><label>Imię i nazwisko menedżera:</label><input type="text" id="mgr-name" value="${U.esc(localStorage.getItem('sjm2027:lastname') || '')}" placeholder="np. Jan Kowalski" maxlength="40" style="width:260px"></div>
           <h3>Wybierz kraj</h3>
@@ -164,7 +252,8 @@ SJM.MAIN = (function () {
   function showMenu() {
     SJM.UI.openModal(`<button class="close" data-act="close">×</button><h2>Menu</h2>
       <div class="grid g2">
-        <button class="btn" data-start="savem">💾 Zapisz grę</button>
+        <button class="btn" data-start="savedlg">💾 Zapisz grę</button>
+        <button class="btn" data-start="loadlist">📂 Wczytaj grę</button>
         <button class="btn" data-start="export">📤 Eksportuj zapis do pliku</button>
         <button class="btn" data-start="import">📥 Importuj zapis z pliku</button>
         <button class="btn" data-start="names">✏️ Edytor nazwisk</button>
@@ -180,7 +269,7 @@ SJM.MAIN = (function () {
         <select id="ev-freq" onchange="SJM.state.settings = SJM.state.settings || {}; SJM.state.settings.eventFreq = this.value; SJM.UI.toast('Zapisano ustawienie');">
           ${[['low', 'Rzadko'], ['normal', 'Normalnie (co 2–3 tygodnie)'], ['high', 'Często'], ['off', 'Wyłączone']].map(([v, l]) => `<option value="${v}" ${((SJM.state.settings || {}).eventFreq || 'normal') === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select></div>
-      <p class="small muted mt">Autozapis wykonywany jest po każdym tygodniu. Zapis w przeglądarce jest przypisany do tego komputera – eksport do pliku pozwala przenieść karierę.</p>`);
+      <p class="small muted mt">Autozapis bieżącej kariery wykonywany jest po każdym tygodniu. Zapisy w przeglądarce jest przypisany do tego komputera – eksport do pliku pozwala przenieść karierę.</p>`);
   }
 
   function onClick(e) {
@@ -198,13 +287,27 @@ SJM.MAIN = (function () {
       SJM.SAVE.save('auto');
       showGame();
     } else if (a === 'load') {
-      SJM.SAVE.load(el.dataset.slot).then((ok) => { if (ok) showGame(); else alert('Nie udało się wczytać zapisu.'); });
+      const slot = el.dataset.slot;
+      (inGame() ? SJM.SAVE.save('auto') : Promise.resolve()).then(() => SJM.SAVE.load(slot)).then((ok) => { if (ok) showGame(); else alert('Nie udało się wczytać zapisu.'); });
+    } else if (a === 'loadlist') {
+      showLoad();
+    } else if (a === 'del') {
+      const m = SJM.SAVE.info(el.dataset.slot);
+      if (!m || !confirm(`Usunąć zapis „${m.kind === 'auto' ? 'Autozapis' : m.name || 'Zapis'}” (${m.nation}, ${seasonLbl(m)})? Tego nie da się cofnąć.`)) return;
+      SJM.SAVE.remove(el.dataset.slot).then(() => { if (inGame()) showLoad(); else { showStart(); if (SJM.SAVE.list().length) showLoad(); } });
+    } else if (a === 'close') {
+      SJM.UI.closeModal();
     } else if (a === 'import') {
       SJM.SAVE.importFile((ok) => { if (ok) { SJM.SAVE.save('auto'); showGame(); } });
     } else if (a === 'export') {
       SJM.SAVE.exportFile();
-    } else if (a === 'savem') {
-      SJM.SAVE.save('manual').then((ok) => { if (ok) SJM.UI.toast('Gra zapisana'); });
+    } else if (a === 'savedlg' || a === 'savem') {
+      showSave();
+    } else if (a === 'savenew') {
+      const name = (document.getElementById('save-name').value || '').trim() || SJM.SAVE.defaultName();
+      SJM.SAVE.save('new', name).then((ok) => { if (ok) { SJM.UI.closeModal(); SJM.UI.toast('Gra zapisana'); } });
+    } else if (a === 'saveover') {
+      SJM.SAVE.save(el.dataset.slot).then((ok) => { if (ok) { SJM.UI.closeModal(); SJM.UI.toast('Gra zapisana'); } });
     } else if (a === 'names') {
       SJM.NAMES.open();
     } else if (a === 'update') {
@@ -224,7 +327,7 @@ SJM.MAIN = (function () {
     if (SJM.UPD) { if (/[?&]updtest=1/.test(location.search)) SJM.UPD.selfTest(); else SJM.UPD.autoCheck(); }
   }
 
-  return { boot, showStart, showMenu, showGame };
+  return { boot, showStart, showMenu, showGame, showSave, showLoad };
 })();
 
 window.addEventListener('DOMContentLoaded', () => SJM.MAIN.boot());

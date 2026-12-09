@@ -95,7 +95,7 @@ SJM.LIVE = (function () {
     // lider U23 przed konkursem – skacze w plastronie z zielonym polem
     const u23 = L.cls.find((c) => c.u23), u23Top = u23 && Object.entries(u23.pts).sort((a, b) => b[1] - a[1])[0];
     L.u23Lead = u23Top ? u23Top[0] : null;
-    const tabs = [['main', 'Konkurs']].concat(L.cls.map((c, k) => ['cls' + k, c.name]), L.tour ? [['tour', 'Klasyfikacja ' + L.tour.name]] : [], L.nc ? [['nc', L.nc.name]] : []);
+    const tabs = [['main', 'Konkurs']].concat(L.cls.map((c, k) => ['cls' + k, c.name]), L.tour ? [['tour', 'Klasyfikacja ' + L.tour.name]] : [], L.nc ? [['nc', L.nc.name]] : [], res.ko ? [['ko', 'Pary KO']] : []);
     const left = L.queue.length;
     SJM.UI.openModal(`<button class="close" data-act="close">×</button>
       <div class="row between mb"><div><h2 style="margin:0">${L.live ? '<span class="pill onair">● NA ŻYWO</span> ' : ''}${U.esc(SJM.CAL.eventTitle(ev))}</h2><div class="muted small">${U.esc(hill.name)}, ${U.esc(hill.city)} · K-${hill.K} · HS${hill.HS}${left ? ` · jeszcze ${left} ${left === 1 ? 'konkurs' : 'konkursy'} w kolejce` : ''}</div></div>
@@ -104,7 +104,7 @@ SJM.LIVE = (function () {
         <label class="small"><input type="checkbox" id="lv-mine" ${L.onlyMine ? 'checked' : ''}> tylko nasi + czołówka</label>
         <button class="btn small" id="lv-end">⏭ Do końca</button></div></div>
       <div class="live"><div>${svg(hill, g)}<div class="jumpcard" id="lv-card"><div class="muted">${L.frames.length && L.frames[0].round === 0 ? 'Za chwilę kwalifikacje…' : 'Za chwilę pierwszy skok…'}</div></div></div>
-      <div class="card tight board">${tabs.length > 1 ? `<div class="tabs" id="lv-tabs" style="margin:0 0 6px">${tabs.map(([t, label], i) => `<button ${i ? '' : 'class="active"'} data-t="${t}">${U.esc(label)}</button>`).join('')}</div>` : ''}<h3 id="lv-board-title">Tablica wyników</h3><table id="lv-board"></table></div></div>`);
+      <div class="card tight board">${tabs.length > 1 ? `<div class="tabs" id="lv-tabs" style="margin:0 0 6px">${tabs.map(([t, label], i) => `<button ${i ? '' : 'class="active"'} data-t="${t}"${t === 'ko' ? ' style="display:none"' : ''}>${U.esc(label)}</button>`).join('')}</div>` : ''}<h3 id="lv-board-title">Tablica wyników</h3><table id="lv-board"></table></div></div>`);
     if (tabs.length > 1) document.querySelectorAll('#lv-tabs button').forEach((b) => (b.onclick = () => {
       L.tab = b.dataset.t;
       document.querySelectorAll('#lv-tabs button').forEach((x) => x.classList.toggle('active', x === b));
@@ -342,6 +342,8 @@ SJM.LIVE = (function () {
   // tablica wg zakładki: klasyfikacja turnieju, Puchar Narodów albo konkurs (lista startowa / wyniki / wyniki końcowe)
   function renderMain() {
     if (!L) return;
+    syncKoTab();
+    if (L.tab === 'ko' && L.res.ko) return renderKO();
     if (/^cls\d$/.test(L.tab)) return renderCls(+L.tab.slice(3));
     if (L.tab === 'tour' && L.tour) return renderTour();
     if (L.tab === 'nc' && L.nc) return renderNC();
@@ -571,6 +573,37 @@ SJM.LIVE = (function () {
     const res = a === b ? '<span class="pos">remis – awansują obaj</span>' : a > b ? '<span class="pos">wygrywa pojedynek – awans</span>' : '<span class="warn">przegrywa pojedynek – szansa jako lucky loser</span>';
     return `<div class="small mt">Para KO ${kp.no} z ${on}: ${res}</div>`;
   }
+  // zakładka „Pary KO”: widoczna po kwalifikacjach (pary ustala kolejność kwalifikacji)
+  function koQualDone() {
+    if (L.finished) return true;
+    const qN = L.frames.filter((f) => f.round === 0).length;
+    return (L.n || 0) >= qN;
+  }
+  function syncKoTab() {
+    const b = L.res.ko && document.querySelector('#lv-tabs button[data-t="ko"]');
+    if (b) b.style.display = koQualDone() ? '' : 'none';
+  }
+  function renderKO() {
+    const s = SJM.state, ko = L.res.ko;
+    const tbl = document.getElementById('lv-board'), t = document.getElementById('lv-board-title');
+    if (!tbl) return;
+    const nDone = L.finished ? L.frames.length : L.n || 0;
+    const r1Done = nDone >= L.frames.filter((f) => f.round <= 1).length; // lucky losers znani po całej 1. serii
+    if (t) t.textContent = `Pary KO 1. serii (${ko.pairs.length})`;
+    const pts = (id) => (id && koDone(id, nDone) ? koPts(id) : null);
+    const cell = (id, win, lost) => {
+      if (!id) return '<td class="muted small">bez rywala – pewny awans</td><td></td>';
+      const jp = s.jumpers[id], p = pts(id);
+      const tag = win ? ' <span class="small pos" title="Wygrał pojedynek KO">✔</span>' : r1Done && ko.lucky.includes(id) ? ' <span class="small warn" title="Lucky loser – jeden z najlepszych przegranych par">LL</span>' : '';
+      return `<td class="${jp && jp.nation === s.nation ? 'mine' : ''}" ${lost && !(r1Done && ko.lucky.includes(id)) && r1Done ? 'style="opacity:.45"' : ''}><span class="small muted">Q${qualRank(id) || '?'}</span> ${jp ? W.flag(jp.nation) + ' ' + U.esc(W.fullName(jp)) : '?'}${tag}</td><td class="num">${p === null ? '' : p < 0 ? 'DSQ' : `<b>${U.fmt1(p)}</b>`}</td>`;
+    };
+    tbl.innerHTML = ko.pairs.map(([a, b], i) => {
+      const pa = pts(a), pb = pts(b), decided = pa !== null && (!b || pb !== null);
+      const wa = decided && (!b || pa >= pb), wb = decided && b && pb >= pa;
+      const mine = [a, b].some((id) => id && s.jumpers[id] && s.jumpers[id].nation === s.nation);
+      return `<tr class="${mine ? 'mine' : ''} ${(a === L.lastId || b === L.lastId) && L.playing ? 'flash' : ''}"><td class="num">${i + 1}.</td>${cell(a, wa, decided && !wa)}<td class="muted small">–</td>${cell(b, wb, decided && !wb)}</tr>`;
+    }).join('');
+  }
   // znacznik w tablicy 1. serii KO: ✔ zwycięzca rozstrzygniętej pary, LL – lucky loser (po serii)
   function koTag(id, nDone, brk) {
     if (!L.res.ko) return '';
@@ -654,6 +687,8 @@ SJM.LIVE = (function () {
 
   function renderBoard() {
     if (!L) return;
+    syncKoTab();
+    if (L.tab === 'ko' && L.res.ko) return renderKO();
     if (/^cls\d$/.test(L.tab)) return renderCls(+L.tab.slice(3));
     if (L.tab === 'tour' && L.tour) return renderTour();
     if (L.tab === 'nc' && L.nc) return renderNC();
