@@ -41,6 +41,13 @@ SJM.M = (function () {
       const all = [...Object.values(s.player.staff || {}), ...(s.staffMarket || []), ...Object.values(s.nations || {}).flatMap((n) => Object.values(n.staff || {}))];
       for (const x of all) if (x && !x.real && !x.exJumper) { const nm = W.staffName(x.nation); x.first = nm.first; x.last = nm.last; }
     }
+    // starsze zapisy: dotacja olimpijska była wliczona w zwykłą dotację i topniała razem z jej cięciami –
+    // wydzielamy ją z powrotem w pełnej wysokości (zwykła dotacja nie schodzi poniżej podłogi)
+    if (s.player && s.player.olympic && !s.player.olympic.sep) {
+      const p = s.player, floor = Math.round(W.nationData(s.nation).budget * 1e6 * GRANT_FLOOR / 1000) * 1000;
+      p.grant = Math.max(floor, p.grant - p.olympic.boost);
+      p.olympic.sep = true;
+    }
     // starsze zapisy: kadry B i juniorów istnieją; zbędną kadrę gracz może rozwiązać (decyzja w wydarzeniach)
     if (s.player && !s.player.squads) s.player.squads = { B: true, J: true };
     if (s.standings) { s.standings.sgp = s.standings.sgp || {}; s.standings.scoc = s.standings.scoc || {}; }
@@ -1805,8 +1812,9 @@ SJM.M = (function () {
   function costScale() { return U.clamp(W.nationData(st().nation).budget / 4, 0.08, 1.3); }
   function annualIncome() {
     const p = st().player;
-    const sponsors = Math.round(p.grant * 0.35 * Math.pow(p.popularity / 70, 1.2) * Math.max(0, 1 + modVal("sponsor")));
-    return { grant: p.grant, sponsors, total: p.grant + sponsors };
+    const grant = p.grant + (p.olympic ? p.olympic.boost : 0); // + dotacja olimpijska (do własnych igrzysk)
+    const sponsors = Math.round(grant * 0.35 * Math.pow(p.popularity / 70, 1.2) * Math.max(0, 1 + modVal("sponsor")));
+    return { grant, sponsors, total: grant + sponsors };
   }
 
   // popularność skoków w kraju: w ciągu roku wraca do poziomu bazowego, który zaczyna się od tradycji kraju
@@ -2836,8 +2844,8 @@ SJM.M = (function () {
 
     // budżet federacji na kolejny rok
     let grantChange = U.clamp((p.board - 50) / 500 + (exp.nc - myRank) * 0.02, -0.12, 0.15);
-    // sufit: wzrost słabnie powyżej bazowej dotacji kraju i zatrzymuje się przy jej podwojeniu (+ ew. dotacja olimpijska)
-    if (grantChange > 0) { const base = W.nationData(s.nation).budget * 1e6 + (p.olympic ? p.olympic.boost : 0); grantChange *= U.clamp(2 - p.grant / base, 0, 1); }
+    // sufit: wzrost słabnie powyżej bazowej dotacji kraju i zatrzymuje się przy jej podwojeniu (dotacja olimpijska jest osobno, w annualIncome)
+    if (grantChange > 0) { const base = W.nationData(s.nation).budget * 1e6; grantChange *= U.clamp(2 - p.grant / base, 0, 1); }
     p.grant = Math.round(p.grant * (1 + grantChange) / 1000) * 1000;
     // podłoga: finansowanie państwowe nie spada poniżej 70% bazowej dotacji kraju (słaby okres nie staje się spiralą bez wyjścia)
     p.grant = Math.max(p.grant, Math.round(W.nationData(s.nation).budget * 1e6 * GRANT_FLOOR / 1000) * 1000);

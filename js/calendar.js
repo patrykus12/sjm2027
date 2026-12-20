@@ -457,9 +457,10 @@ SJM.CAL = (function () {
   // gracz gospodarzem igrzysk: dotacja państwowa, kompleks skoczni, popularność
   function olympicBenefits(y, h) {
     const p = S().player, M = SJM.M;
+    // dotacja olimpijska osobno od zwykłej: cięcia i wahania dotacji po sezonach jej nie ruszają
+    if (p.olympic && p.olympic.year === y) return;
     const boost = Math.round(p.grant * 0.2 / 1000) * 1000;
-    p.grant += boost;
-    p.olympic = { year: y, boost };
+    p.olympic = { year: y, boost, sep: true };
     p.popularity = Math.min(100, p.popularity + 6);
     p.board = Math.min(100, p.board + 5);
     const hl = (id) => { const x = SJM.W.getHill(id); return `${x.name} (K-${x.K})`; };
@@ -506,7 +507,7 @@ SJM.CAL = (function () {
     }
     // po własnych igrzyskach: połowa dodatkowej dotacji zostaje na stałe
     if (p.olympic && p.olympic.year === E) {
-      p.grant -= Math.round(p.olympic.boost / 2);
+      p.grant += Math.round(p.olympic.boost / 2);
       lines.push(`🏅 Dziedzictwo igrzysk: połowa olimpijskiej dotacji (${U.money(Math.round(p.olympic.boost / 2))} rocznie) zostaje na stałe.`);
       p.olympic = null;
     }
