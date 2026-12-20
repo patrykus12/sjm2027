@@ -48,6 +48,13 @@ SJM.M = (function () {
       p.grant = Math.max(floor, p.grant - p.olympic.boost);
       p.olympic.sep = true;
     }
+    // starsze zapisy: igrzyska u siebie przynosiły 0 € (jedyna taka pozycja) – jednorazowe wyrównanie
+    if (s.player && s.ledger && s.player.seasonFinance) {
+      for (const l of s.ledger.filter((x) => x.amount === 0 && /^Organizacja zawodów: /.test(x.label || '') && !x.fixed)) {
+        l.fixed = true;
+        ledger('hosting', 1200000, `${l.label} (wyrównanie)`);
+      }
+    }
     // starsze zapisy: kadry B i juniorów istnieją; zbędną kadrę gracz może rozwiązać (decyzja w wydarzeniach)
     if (s.player && !s.player.squads) s.player.squads = { B: true, J: true };
     if (s.standings) { s.standings.sgp = s.standings.sgp || {}; s.standings.scoc = s.standings.scoc || {}; }
@@ -1846,8 +1853,9 @@ SJM.M = (function () {
     if (week) {
       // organizacja zawodów
       const hostedLevels = new Set(week.events.filter((e) => hostNationOf(e.hill) === s.nation).map((e) => e.level));
-      const gain = { WC: 320000, SGP: 140000, COC: 45000, SCOC: 25000, FIS: 12000, WJC: 70000, NAT: -25000, WCH: 900000, OWG: 0, SFWC: 600000 };
+      const gain = { WC: 320000, SGP: 140000, COC: 45000, SCOC: 25000, FIS: 12000, WJC: 70000, NAT: -25000, WCH: 900000, OWG: 1200000, SFWC: 600000 };
       for (const lv of hostedLevels) {
+        if (!gain[lv]) continue; // bez pozycji „0 €” w finansach
         ledger('hosting', gain[lv], `Organizacja zawodów: ${SJM.LEVELS[lv].name}`);
         if (lv === 'WC') p.popularity = Math.min(100, p.popularity + 0.8);
       }
